@@ -5,6 +5,7 @@ import {
   Transaction,
 } from '@solana/web3.js';
 import { LOBBY_TIERS, LobbyTierId } from '@shared/types';
+import { CONQUEST_LOBBIES, ConquestLobbyId } from '@shared/conquestTypes';
 
 import { getServerUrl } from './serverUrl';
 
@@ -31,7 +32,7 @@ export async function sendBuyInTransaction(params: {
   connection: Connection;
   payer: PublicKey;
   sendTransaction: (tx: Transaction, connection: Connection) => Promise<string>;
-  lobbyId: LobbyTierId;
+  lobbyId: LobbyTierId | ConquestLobbyId;
   escrowInfo: EscrowPublicInfo;
 }): Promise<string> {
   const { connection, payer, sendTransaction, lobbyId, escrowInfo } = params;
@@ -40,13 +41,16 @@ export async function sendBuyInTransaction(params: {
     throw new Error('Server escrow vault is not configured yet.');
   }
 
-  const tier = LOBBY_TIERS[lobbyId];
+  const grossLamports =
+    lobbyId in LOBBY_TIERS
+      ? LOBBY_TIERS[lobbyId as LobbyTierId].buyInLamports
+      : CONQUEST_LOBBIES[lobbyId as ConquestLobbyId].buyInLamports;
+
   const escrowPubkey = new PublicKey(escrowInfo.escrowPublicKey);
   const treasuryPubkey = escrowInfo.treasuryPublicKey
     ? new PublicKey(escrowInfo.treasuryPublicKey)
     : null;
 
-  const grossLamports = tier.buyInLamports;
   const rakeLamports =
     escrowInfo.rakeMode === 'entry'
       ? Math.floor((grossLamports * escrowInfo.rakeBps) / 10000)

@@ -7,6 +7,7 @@ import { config } from './config';
 import { prisma } from './db/prisma';
 import { escrowService } from './solana/escrowService';
 import { LobbyManager } from './game/LobbyManager';
+import { ConquestManager } from './conquest/ConquestManager';
 import {
   createHttpRateLimiter,
   getClientIp,
@@ -51,12 +52,13 @@ const io = new Server(server, {
     origin: corsOrigin,
     methods: ['GET', 'POST'],
   },
-  maxHttpBufferSize: 16 * 1024, // 16KB cap per WebSocket frame
+  maxHttpBufferSize: 32 * 1024, // 32KB cap per WebSocket frame
   pingTimeout: 20_000,
   pingInterval: 10_000,
 });
 
 const lobbyManager = new LobbyManager(io);
+const conquestManager = new ConquestManager(io);
 const connectionGuard = new SocketConnectionGuard(10);
 
 function shortenWallet(wallet: string): string {
@@ -76,6 +78,10 @@ app.get('/api/lobbies', (_req, res) => {
   res.json({ lobbies: lobbyManager.getLobbyStats() });
 });
 
+app.get('/api/conquest-lobbies', (_req, res) => {
+  res.json({ lobbies: conquestManager.getLobbyStats() });
+});
+
 app.get('/api/free-ticket-status', async (req, res) => {
   try {
     const wallet = typeof req.query.wallet === 'string' ? req.query.wallet : undefined;
@@ -83,11 +89,28 @@ app.get('/api/free-ticket-status', async (req, res) => {
       wallet,
       ip: getClientIp(req),
       activeFreePlayers: lobbyManager.getActiveFreePlayerCount('micro'),
+      scope: 'solagar',
     });
     res.json(status);
   } catch (err) {
     console.error('[FreeTicket] Status check failed:', err);
     res.status(500).json({ error: 'Failed to check free ticket eligibility.' });
+  }
+});
+
+app.get('/api/conquest-free-ticket-status', async (req, res) => {
+  try {
+    const wallet = typeof req.query.wallet === 'string' ? req.query.wallet : undefined;
+    const status = await checkFreeTicketStatus({
+      wallet,
+      ip: getClientIp(req),
+      activeFreePlayers: conquestManager.getActiveFreePlayerCount('front-micro'),
+      scope: 'conquest',
+    });
+    res.json(status);
+  } catch (err) {
+    console.error('[ConquestFreeTicket] Status check failed:', err);
+    res.status(500).json({ error: 'Failed to check conquest free ticket eligibility.' });
   }
 });
 
@@ -204,12 +227,15 @@ io.on('connection', (socket) => {
     return;
   }
   lobbyManager.registerSocket(socket);
+  conquestManager.registerSocket(socket);
   socket.emit('lobbies:stats', lobbyManager.getLobbyStats());
+  socket.emit('conquest:lobbies:stats', conquestManager.getLobbyStats());
 });
 
 // Broadcast lobby stats every 2 seconds to connected lobby browsers
 const statsInterval = setInterval(() => {
   io.emit('lobbies:stats', lobbyManager.getLobbyStats());
+  io.emit('conquest:lobbies:stats', conquestManager.getLobbyStats());
 }, 2000);
 
 server.listen(config.port, '0.0.0.0', () => {
@@ -222,6 +248,7 @@ function shutdown(signal: string) {
   console.log(`[SolAgar Server] Received ${signal}, shutting down cleanly...`);
   clearInterval(statsInterval);
   lobbyManager.stopAll();
+  conquestManager.stopAll();
   io.close(() => {
     server.close(async () => {
       await prisma.$disconnect().catch(() => {});

@@ -5,8 +5,11 @@ import { prisma } from '../db/prisma';
 
 export const MAX_CONCURRENT_FREE_PLAYERS = 4;
 
-export function getUtcDayKey(date = new Date()): string {
-  return date.toISOString().slice(0, 10); // YYYY-MM-DD (UTC)
+export type FreeTicketScope = 'solagar' | 'conquest';
+
+export function getUtcDayKey(scope: FreeTicketScope = 'solagar', date = new Date()): string {
+  const isoDay = date.toISOString().slice(0, 10); // YYYY-MM-DD (UTC)
+  return scope === 'solagar' ? isoDay : `${scope}:${isoDay}`;
 }
 
 export function hashIp(ip: string): string {
@@ -17,9 +20,10 @@ export async function checkFreeTicketStatus(params: {
   wallet?: string;
   ip: string;
   activeFreePlayers: number;
+  scope?: FreeTicketScope;
 }): Promise<FreeTicketStatus> {
-  const { wallet, ip, activeFreePlayers } = params;
-  const dayKey = getUtcDayKey();
+  const { wallet, ip, activeFreePlayers, scope = 'solagar' } = params;
+  const dayKey = getUtcDayKey(scope);
   const ipHash = hashIp(ip);
 
   if (activeFreePlayers >= MAX_CONCURRENT_FREE_PLAYERS) {
@@ -65,8 +69,9 @@ export async function claimDailyFreeTicket(params: {
   wallet: string;
   ip: string;
   activeFreePlayers: number;
+  scope?: FreeTicketScope;
 }): Promise<void> {
-  const { wallet, ip, activeFreePlayers } = params;
+  const { wallet, ip, activeFreePlayers, scope = 'solagar' } = params;
 
   try {
     new PublicKey(wallet);
@@ -74,12 +79,12 @@ export async function claimDailyFreeTicket(params: {
     throw new Error('Connect a valid Solana wallet to claim your Daily Free Ticket.');
   }
 
-  const status = await checkFreeTicketStatus({ wallet, ip, activeFreePlayers });
+  const status = await checkFreeTicketStatus({ wallet, ip, activeFreePlayers, scope });
   if (!status.eligible) {
     throw new Error(status.reason || 'Not eligible for Daily Free Ticket today.');
   }
 
-  const dayKey = getUtcDayKey();
+  const dayKey = getUtcDayKey(scope);
   const ipHash = hashIp(ip);
 
   try {

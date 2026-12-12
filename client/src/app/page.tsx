@@ -12,6 +12,14 @@ import {
   LobbyTierId,
   PLAYER_SKINS,
 } from '@shared/types';
+import {
+  CONQUEST_LOBBIES,
+  ConquestEventToast,
+  ConquestLobbyId,
+  ConquestLobbyStats,
+  ConquestMapInit,
+  ConquestStateSnapshot,
+} from '@shared/conquestTypes';
 import { getSocket } from '@/lib/socket';
 import { getServerUrl } from '@/lib/serverUrl';
 import {
@@ -23,11 +31,13 @@ import { LobbyScreen } from '@/components/LobbyScreen';
 import { GameCanvas } from '@/components/GameCanvas';
 import { GameHUD } from '@/components/GameHUD';
 import { CashOutModal } from '@/components/CashOutModal';
+import { ConquestGame } from '@/components/conquest/ConquestGame';
 
 export default function HomePage() {
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
 
+  // SolAgar state
   const [lobbies, setLobbies] = useState<LobbyStats[]>([]);
   const [escrowInfo, setEscrowInfo] = useState<EscrowPublicInfo | null>(null);
   const [freeTicketStatus, setFreeTicketStatus] = useState<FreeTicketStatus | null>(null);
@@ -35,6 +45,22 @@ export default function HomePage() {
   const [username, setUsername] = useState('SolShark');
   const [skinId, setSkinId] = useState(PLAYER_SKINS[0].id);
 
+  // SolFront Conquest addon state
+  const [conquestLobbies, setConquestLobbies] = useState<ConquestLobbyStats[]>([]);
+  const [conquestFreeTicketStatus, setConquestFreeTicketStatus] =
+    useState<FreeTicketStatus | null>(null);
+  const [selectedConquestLobby, setSelectedConquestLobby] =
+    useState<ConquestLobbyId>('front-practice');
+  const [nationName, setNationName] = useState('SolRepublic');
+  const [nationColor, setNationColor] = useState('#10b981');
+
+  const [conquestMapInit, setConquestMapInit] = useState<ConquestMapInit | null>(null);
+  const [conquestHudSnapshot, setConquestHudSnapshot] =
+    useState<ConquestStateSnapshot | null>(null);
+  const conquestStateRef = useRef<ConquestStateSnapshot | null>(null);
+  const [conquestToasts, setConquestToasts] = useState<ConquestEventToast[]>([]);
+
+  // Shared session state
   const [isJoining, setIsJoining] = useState(false);
   const [inArena, setInArena] = useState(false);
   const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
@@ -52,12 +78,19 @@ export default function HomePage() {
 
   const socket = getSocket();
 
-  const refreshFreeTicketStatus = useCallback(() => {
+  const refreshFreeTicketStatuses = useCallback(() => {
     const query = publicKey ? `?wallet=${encodeURIComponent(publicKey.toBase58())}` : '';
     fetch(`${getServerUrl()}/api/free-ticket-status${query}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: FreeTicketStatus | null) => {
         if (data) setFreeTicketStatus(data);
+      })
+      .catch(() => {});
+
+    fetch(`${getServerUrl()}/api/conquest-free-ticket-status${query}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: FreeTicketStatus | null) => {
+        if (data) setConquestFreeTicketStatus(data);
       })
       .catch(() => {});
   }, [publicKey]);
@@ -69,15 +102,25 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    refreshFreeTicketStatus();
-  }, [refreshFreeTicketStatus, inArena]);
+    refreshFreeTicketStatuses();
+  }, [refreshFreeTicketStatuses, inArena, conquestMapInit]);
 
   useEffect(() => {
     const onLobbies = (stats: LobbyStats[]) => setLobbies(stats);
+    const onConquestLobbies = (stats: ConquestLobbyStats[]) => setConquestLobbies(stats);
 
     const onJoined = (data: { playerId: string }) => {
       setMyPlayerId(data.playerId);
       setInArena(true);
+      setIsJoining(false);
+      setErrorMsg(null);
+      setCashOutResult(null);
+      setEliminatedInfo(null);
+    };
+
+    const onConquestJoined = (init: ConquestMapInit) => {
+      setConquestMapInit(init);
+      setConquestToasts([]);
       setIsJoining(false);
       setErrorMsg(null);
       setCashOutResult(null);
@@ -95,13 +138,20 @@ export default function HomePage() {
     const onState = (snap: GameStateSnapshot) => {
       stateRef.current = snap;
       const now = performance.now();
-      // Update React HUD at 10Hz (every 100ms) or immediately on cash-out toggle
-      // Saves ~80% React DOM/GC overhead while Canvas renders smoothly at 60-144Hz
       if (snap.isCashingOut !== lastCashoutFlag || now - lastHudUpdate >= 100) {
         lastCashoutFlag = snap.isCashingOut;
         lastHudUpdate = now;
         setHudSnapshot(snap);
       }
+    };
+
+    const onConquestState = (snap: ConquestStateSnapshot) => {
+      conquestStateRef.current = snap;
+      setConquestHudSnapshot(snap);
+    };
+
+    const onConquestToast = (toast: ConquestEventToast) => {
+      setConquestToasts((prev) => [toast, ...prev].slice(0, 6));
     };
 
     const onKill = (ev: KillFeedEvent) => {
@@ -110,23 +160,27 @@ export default function HomePage() {
 
     const onCashOutSuccess = (res: CashOutResult) => {
       setInArena(false);
+      setConquestMapInit(null);
       setMyPlayerId(null);
       setCashOutResult(res);
     };
 
     const onCashOutError = (data: { message: string }) => {
       setInArena(false);
+      setConquestMapInit(null);
       setMyPlayerId(null);
       setErrorMsg(`Cash-Out error: ${data.message}`);
     };
 
     const onEliminated = (data: { killerName: string; bountySol: number }) => {
       setInArena(false);
+      setConquestMapInit(null);
       setMyPlayerId(null);
       setEliminatedInfo(data);
     };
 
     socket.on('lobbies:stats', onLobbies);
+    socket.on('conquest:lobbies:stats', onConquestLobbies);
     socket.on('arena:joined', onJoined);
     socket.on('arena:error', onError);
     socket.on('arena:state', onState);
@@ -135,8 +189,17 @@ export default function HomePage() {
     socket.on('cashout:error', onCashOutError);
     socket.on('player:eliminated', onEliminated);
 
+    socket.on('conquest:joined', onConquestJoined);
+    socket.on('conquest:error', onError);
+    socket.on('conquest:state', onConquestState);
+    socket.on('conquest:toast', onConquestToast);
+    socket.on('conquest:cashout:success', onCashOutSuccess);
+    socket.on('conquest:cashout:error', onCashOutError);
+    socket.on('conquest:eliminated', onEliminated);
+
     return () => {
       socket.off('lobbies:stats', onLobbies);
+      socket.off('conquest:lobbies:stats', onConquestLobbies);
       socket.off('arena:joined', onJoined);
       socket.off('arena:error', onError);
       socket.off('arena:state', onState);
@@ -144,6 +207,14 @@ export default function HomePage() {
       socket.off('cashout:success', onCashOutSuccess);
       socket.off('cashout:error', onCashOutError);
       socket.off('player:eliminated', onEliminated);
+
+      socket.off('conquest:joined', onConquestJoined);
+      socket.off('conquest:error', onError);
+      socket.off('conquest:state', onConquestState);
+      socket.off('conquest:toast', onConquestToast);
+      socket.off('conquest:cashout:success', onCashOutSuccess);
+      socket.off('conquest:cashout:error', onCashOutError);
+      socket.off('conquest:eliminated', onEliminated);
     };
   }, [socket]);
 
@@ -152,7 +223,6 @@ export default function HomePage() {
     setErrorMsg(null);
     setIsJoining(true);
 
-    // Free Practice Sandbox: instant join without wallet or Solana deposit
     if (tier.isPractice) {
       socket.emit('arena:join', {
         lobbyId: selectedLobby,
@@ -205,12 +275,81 @@ export default function HomePage() {
     });
   }, [publicKey, skinId, socket, username]);
 
+  const handleJoinConquest = useCallback(async () => {
+    const tier = CONQUEST_LOBBIES[selectedConquestLobby];
+    setErrorMsg(null);
+    setIsJoining(true);
+
+    if (tier.isPractice) {
+      socket.emit('conquest:join', {
+        lobbyId: selectedConquestLobby,
+        nationName,
+        walletAddress: publicKey?.toBase58(),
+        color: nationColor,
+      });
+      return;
+    }
+
+    if (!publicKey || !escrowInfo) {
+      setIsJoining(false);
+      return;
+    }
+
+    try {
+      const txSignature = await sendBuyInTransaction({
+        connection,
+        payer: publicKey,
+        sendTransaction,
+        lobbyId: selectedConquestLobby,
+        escrowInfo,
+      });
+
+      socket.emit('conquest:join', {
+        lobbyId: selectedConquestLobby,
+        nationName,
+        walletAddress: publicKey.toBase58(),
+        txSignature,
+        color: nationColor,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Deposit transaction failed.';
+      setErrorMsg(message);
+      setIsJoining(false);
+    }
+  }, [
+    connection,
+    escrowInfo,
+    nationColor,
+    nationName,
+    publicKey,
+    selectedConquestLobby,
+    sendTransaction,
+    socket,
+  ]);
+
+  const handleClaimFreeConquest = useCallback(async () => {
+    if (!publicKey) return;
+    setErrorMsg(null);
+    setIsJoining(true);
+
+    socket.emit('conquest:join', {
+      lobbyId: 'front-micro',
+      nationName,
+      walletAddress: publicKey.toBase58(),
+      color: nationColor,
+      isFreeEntry: true,
+    });
+  }, [nationColor, nationName, publicKey, socket]);
+
   const handleReturnToLobby = () => {
     setCashOutResult(null);
     setEliminatedInfo(null);
     stateRef.current = null;
     setHudSnapshot(null);
-    refreshFreeTicketStatus();
+    conquestStateRef.current = null;
+    setConquestHudSnapshot(null);
+    setConquestMapInit(null);
+    refreshFreeTicketStatuses();
   };
 
   return (
@@ -220,6 +359,16 @@ export default function HomePage() {
           <GameCanvas socket={socket} stateRef={stateRef} myPlayerId={myPlayerId} />
           <GameHUD snapshot={hudSnapshot} killFeed={killFeed} socket={socket} />
         </div>
+      ) : conquestMapInit ? (
+        <ConquestGame
+          socket={socket}
+          mapInit={conquestMapInit}
+          stateRef={conquestStateRef}
+          hudSnapshot={conquestHudSnapshot}
+          toasts={conquestToasts}
+          errorBanner={errorMsg}
+          onClearError={() => setErrorMsg(null)}
+        />
       ) : (
         <LobbyScreen
           lobbies={lobbies}
@@ -235,6 +384,16 @@ export default function HomePage() {
           onClaimFreeMicro={handleClaimFreeMicro}
           isJoining={isJoining}
           errorMsg={errorMsg}
+          conquestLobbies={conquestLobbies}
+          conquestFreeTicketStatus={conquestFreeTicketStatus}
+          selectedConquestLobby={selectedConquestLobby}
+          onSelectConquestLobby={setSelectedConquestLobby}
+          nationName={nationName}
+          onChangeNationName={setNationName}
+          nationColor={nationColor}
+          onSelectNationColor={setNationColor}
+          onJoinConquest={handleJoinConquest}
+          onClaimFreeConquest={handleClaimFreeConquest}
         />
       )}
 

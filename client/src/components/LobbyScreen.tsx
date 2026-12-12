@@ -10,15 +10,18 @@ import {
   LobbyTierId,
   PLAYER_SKINS,
 } from '@shared/types';
+import { ConquestLobbyId, ConquestLobbyStats } from '@shared/conquestTypes';
 import { EscrowPublicInfo } from '@/lib/solanaDeposit';
 import { getServerUrl } from '@/lib/serverUrl';
 import { HallOfFame } from '@/components/HallOfFame';
+import { ConquestLobby } from '@/components/conquest/ConquestLobby';
 import {
   Coins,
   Crown,
   ExternalLink,
   Flame,
   Gamepad2,
+  Globe2,
   ShieldAlert,
   Sparkles,
   Ticket,
@@ -45,6 +48,17 @@ interface LobbyScreenProps {
   onClaimFreeMicro: () => Promise<void>;
   isJoining: boolean;
   errorMsg: string | null;
+  // SolFront Conquest addon props
+  conquestLobbies: ConquestLobbyStats[];
+  conquestFreeTicketStatus: FreeTicketStatus | null;
+  selectedConquestLobby: ConquestLobbyId;
+  onSelectConquestLobby: (id: ConquestLobbyId) => void;
+  nationName: string;
+  onChangeNationName: (name: string) => void;
+  nationColor: string;
+  onSelectNationColor: (color: string) => void;
+  onJoinConquest: () => Promise<void>;
+  onClaimFreeConquest: () => Promise<void>;
 }
 
 export function LobbyScreen({
@@ -61,10 +75,20 @@ export function LobbyScreen({
   onClaimFreeMicro,
   isJoining,
   errorMsg,
+  conquestLobbies,
+  conquestFreeTicketStatus,
+  selectedConquestLobby,
+  onSelectConquestLobby,
+  nationName,
+  onChangeNationName,
+  nationColor,
+  onSelectNationColor,
+  onJoinConquest,
+  onClaimFreeConquest,
 }: LobbyScreenProps) {
   const { connected } = useWallet();
   const [showRules, setShowRules] = useState(false);
-  const [activeTab, setActiveTab] = useState<'play' | 'hall-of-fame'>('play');
+  const [activeTab, setActiveTab] = useState<'play' | 'conquest' | 'hall-of-fame'>('play');
 
   const activeLobbyStats = lobbies.find((l) => l.id === selectedLobby);
   const activeTier = LOBBY_TIERS[selectedLobby];
@@ -116,7 +140,20 @@ export function LobbyScreen({
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Gamepad2 className="w-3.5 h-3.5" /> Play Arenas
+              <Gamepad2 className="w-3.5 h-3.5" /> SolAgar
+            </button>
+            <button
+              onClick={() => setActiveTab('conquest')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all duration-150 ${
+                activeTab === 'conquest'
+                  ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Globe2 className="w-3.5 h-3.5" /> SolFront Conquest
+              <span className="px-1.5 py-0.5 text-[9px] font-black rounded bg-purple-500/30 text-purple-200">
+                NEW
+              </span>
             </button>
             <button
               onClick={() => setActiveTab('hall-of-fame')}
@@ -146,20 +183,30 @@ export function LobbyScreen({
         </div>
 
         {/* Mobile Tab Switcher */}
-        <div className="flex md:hidden border-t border-slate-800/80 px-4 py-2 gap-2">
+        <div className="flex md:hidden border-t border-slate-800/80 px-4 py-2 gap-1.5">
           <button
             onClick={() => setActiveTab('play')}
-            className={`flex-1 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+            className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${
               activeTab === 'play'
                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                 : 'text-slate-400 bg-slate-900'
             }`}
           >
-            <Gamepad2 className="w-3.5 h-3.5" /> Play Arenas
+            <Gamepad2 className="w-3.5 h-3.5" /> SolAgar
+          </button>
+          <button
+            onClick={() => setActiveTab('conquest')}
+            className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${
+              activeTab === 'conquest'
+                ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                : 'text-slate-400 bg-slate-900'
+            }`}
+          >
+            <Globe2 className="w-3.5 h-3.5" /> SolFront
           </button>
           <button
             onClick={() => setActiveTab('hall-of-fame')}
-            className={`flex-1 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+            className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${
               activeTab === 'hall-of-fame'
                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                 : 'text-slate-400 bg-slate-900'
@@ -176,6 +223,22 @@ export function LobbyScreen({
           <div className="animate-fade-up">
             <HallOfFame />
           </div>
+        ) : activeTab === 'conquest' ? (
+          <ConquestLobby
+            lobbies={conquestLobbies}
+            escrowInfo={escrowInfo}
+            freeTicketStatus={conquestFreeTicketStatus}
+            selectedLobby={selectedConquestLobby}
+            onSelectLobby={onSelectConquestLobby}
+            nationName={nationName}
+            onChangeNationName={onChangeNationName}
+            nationColor={nationColor}
+            onSelectColor={onSelectNationColor}
+            onJoinConquest={onJoinConquest}
+            onClaimFreeConquest={onClaimFreeConquest}
+            isJoining={isJoining}
+            errorMsg={errorMsg}
+          />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             {/* Left: Spawn & Lobby Selection */}

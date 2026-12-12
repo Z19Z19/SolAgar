@@ -11,6 +11,19 @@ import bs58 from 'bs58';
 import { config } from '../config';
 import { prisma } from '../db/prisma';
 import { CashOutResult, LOBBY_TIERS, LobbyTierId } from '@shared/types';
+import { CONQUEST_LOBBIES, ConquestLobbyId } from '@shared/conquestTypes';
+
+export type AnyLobbyId = LobbyTierId | ConquestLobbyId;
+
+function getLobbyBuyInLamports(lobbyId: AnyLobbyId): number | null {
+  if (lobbyId in LOBBY_TIERS) {
+    return LOBBY_TIERS[lobbyId as LobbyTierId].buyInLamports;
+  }
+  if (lobbyId in CONQUEST_LOBBIES) {
+    return CONQUEST_LOBBIES[lobbyId as ConquestLobbyId].buyInLamports;
+  }
+  return null;
+}
 
 function parseKeypair(raw: string): Keypair | null {
   if (!raw || !raw.trim()) return null;
@@ -99,7 +112,7 @@ export class EscrowService {
    */
   public async verifyAndRecordDeposit(params: {
     walletAddress: string;
-    lobbyId: LobbyTierId;
+    lobbyId: AnyLobbyId;
     txSignature: string;
   }): Promise<{ netLamports: number; rakeLamports: number }> {
     const { walletAddress, lobbyId, txSignature } = params;
@@ -108,9 +121,9 @@ export class EscrowService {
       throw new Error('Server escrow wallet is not configured.');
     }
 
-    const tier = LOBBY_TIERS[lobbyId];
-    if (!tier) {
-      throw new Error(`Invalid lobby tier: ${lobbyId}`);
+    const grossLamports = getLobbyBuyInLamports(lobbyId);
+    if (grossLamports === null || grossLamports <= 0) {
+      throw new Error(`Invalid paid lobby tier: ${lobbyId}`);
     }
 
     let senderPubkey: PublicKey;
@@ -155,7 +168,6 @@ export class EscrowService {
     }
 
     // 4. Verify lamport balances credited to Escrow Vault & Treasury
-    const grossLamports = tier.buyInLamports;
     const rakeLamports =
       config.rakeMode === 'entry' ? Math.floor((grossLamports * config.rakeBps) / 10000) : 0;
     const expectedNetLamports = grossLamports - rakeLamports;
@@ -254,11 +266,10 @@ export class EscrowService {
 
   /**
    * Executes an automated SOL payout from the Escrow Vault to the player's wallet
-   * after surviving the 5-second Cash-Out channeling countdown.
    */
   public async executeCashOut(params: {
     walletAddress: string;
-    lobbyId: LobbyTierId;
+    lobbyId: AnyLobbyId;
     grossLamports: number;
   }): Promise<CashOutResult> {
     const { walletAddress, lobbyId, grossLamports } = params;
