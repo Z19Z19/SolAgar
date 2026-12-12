@@ -159,6 +159,14 @@ export class ConquestManager {
       }
     });
 
+    socket.on('conquest:set_troop_ratio', (data: { ratio: number }) => {
+      if (!checkThrottle()) return;
+      if (!data || typeof data.ratio !== 'number') return;
+      const lobbyId = this.socketRoom.get(socket.id);
+      if (!lobbyId) return;
+      this.rooms.get(lobbyId)?.handleSetTroopRatio(socket.id, data.ratio);
+    });
+
     socket.on('conquest:attack', (data: { x: number; y: number; ratio: number }) => {
       if (!checkThrottle()) return;
       if (!data || typeof data.x !== 'number' || typeof data.y !== 'number') return;

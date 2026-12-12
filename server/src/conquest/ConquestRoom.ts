@@ -7,6 +7,7 @@ import {
   ConquestLobbyConfig,
   ConquestMapInit,
   ConquestStateSnapshot,
+  getEscalatedBuildingCost,
   NetExplosion,
   NetMovingUnit,
   NetNation,
@@ -31,7 +32,9 @@ interface NationEntity {
   isBot: boolean;
   isFreeTicket: boolean;
   troops: number;
-  maxTroops: number;
+  workers: number;
+  maxPop: number;
+  troopRatio: number; // 0.1..0.95 (rest are workers generating gold)
   gold: number;
   lamports: number;
   tileCount: number;
@@ -61,10 +64,10 @@ interface AttackWave {
 }
 
 interface MovingUnitEntity extends NetMovingUnit {
-  speed: number; // tiles per second
-  troops?: number; // for naval_invasion
-  targetOwnerIndex?: number; // for naval_invasion or trade_ship
-  goldReward?: number; // for trade_ship or train
+  speed: number;
+  troops?: number;
+  targetOwnerIndex?: number;
+  goldReward?: number;
   nukeType?: NukeType;
 }
 
@@ -81,6 +84,10 @@ const NATION_COLORS = [
   '#14b8a6',
   '#e879f9',
   '#eab308',
+  '#22d3ee',
+  '#a855f7',
+  '#fb7185',
+  '#4ade80',
 ];
 
 const BOT_NATION_NAMES = [
@@ -96,6 +103,12 @@ const BOT_NATION_NAMES = [
   'Vanguardia',
   'Nova Byzantium',
   'Atlas Federation',
+  'Pacific League',
+  'Sahara Syndicate',
+  'Andes Coalition',
+  'Avalon Crown',
+  'Eurasia Bloc',
+  'Oceania Fleet',
 ];
 
 const DIRS = [
@@ -114,10 +127,12 @@ export class ConquestRoom {
   private io: Server;
   private width: number;
   private height: number;
+  private totalLandTiles: number;
   private terrain: number[];
   private owners: number[];
-  private nations = new Map<number, NationEntity>(); // nationIndex -> NationEntity
-  private socketToNation = new Map<string, number>(); // socketId -> nationIndex
+  private pendingOwnerDeltas = new Map<number, number>();
+  private nations = new Map<number, NationEntity>();
+  private socketToNation = new Map<string, number>();
   private structures = new Map<string, StructureEntity>();
   private attacks: AttackWave[] = [];
   private units: MovingUnitEntity[] = [];
@@ -143,16 +158,22 @@ export class ConquestRoom {
     this.terrain = generateConquestMap(this.width, this.height, seed);
     this.owners = new Array<number>(this.width * this.height).fill(0);
 
+    let land = 0;
+    for (let i = 0; i < this.terrain.length; i++) {
+      if (this.terrain[i] !== TERRAIN_WATER) land++;
+    }
+    this.totalLandTiles = Math.max(1, land);
+
     this.ensureBotPopulation();
   }
 
   public start(): void {
     if (this.intervalId) return;
     this.lastTickAt = Date.now();
-    // 12Hz authoritative simulation tick
-    this.intervalId = setInterval(() => this.tick(), 83);
+    // 10Hz authoritative simulation tick (matches OpenFrontIO cadence)
+    this.intervalId = setInterval(() => this.tick(), 100);
     console.log(
-      `[Conquest:${this.config.id}] Started at 12Hz (${this.width}x${this.height} map)`
+      `[Conquest:${this.config.id}] Started World Map (${this.width}x${this.height}, ${this.totalLandTiles} land tiles)`
     );
   }
 
@@ -160,6 +181,13 @@ export class ConquestRoom {
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
+    }
+  }
+
+  private setTileOwner(tileIdx: number, newOwner: number): void {
+    if (this.owners[tileIdx] !== newOwner) {
+      this.owners[tileIdx] = newOwner;
+      this.pendingOwnerDeltas.set(tileIdx, newOwner);
     }
   }
 
@@ -208,8 +236,9 @@ export class ConquestRoom {
         unclaimedLand++;
       }
     }
-    if (unclaimedLand < 40 && this.socketToNation.size === 0) {
+    if (unclaimedLand < 120 && this.socketToNation.size === 0) {
       this.owners.fill(0);
+      this.pendingOwnerDeltas.clear();
       this.nations.clear();
       this.structures.clear();
       this.attacks = [];
@@ -222,7 +251,7 @@ export class ConquestRoom {
 
   private findBestSpawnTile(preferredX?: number, preferredY?: number): { x: number; y: number } {
     const isValid = (x: number, y: number) => {
-      if (x < 3 || y < 3 || x >= this.width - 3 || y >= this.height - 3) return false;
+      if (x < 4 || y < 4 || x >= this.width - 4 || y >= this.height - 4) return false;
       const idx = y * this.width + x;
       return this.terrain[idx] !== TERRAIN_WATER && this.owners[idx] === 0;
     };
@@ -235,11 +264,10 @@ export class ConquestRoom {
       return { x: Math.floor(preferredX), y: Math.floor(preferredY) };
     }
 
-    // Score random unclaimed land tiles by distance from existing nations
     let best = { x: Math.floor(this.width / 2), y: Math.floor(this.height / 2), score: -1 };
-    for (let attempt = 0; attempt < 180; attempt++) {
-      const x = 3 + Math.floor(Math.random() * (this.width - 6));
-      const y = 3 + Math.floor(Math.random() * (this.height - 6));
+    for (let attempt = 0; attempt < 260; attempt++) {
+      const x = 4 + Math.floor(Math.random() * (this.width - 8));
+      const y = 4 + Math.floor(Math.random() * (this.height - 8));
       if (!isValid(x, y)) continue;
 
       let minDist = 999;
@@ -249,8 +277,7 @@ export class ConquestRoom {
         if (d < minDist) minDist = d;
       }
 
-      // Bonus for coastal plains so player can build a Port early
-      const coastalBonus = isCoastalTile(this.terrain, this.width, this.height, x, y) ? 6 : 0;
+      const coastalBonus = isCoastalTile(this.terrain, this.width, this.height, x, y) ? 8 : 0;
       const score = minDist + coastalBonus;
       if (score > best.score) {
         best = { x, y, score };
@@ -259,31 +286,31 @@ export class ConquestRoom {
 
     if (best.score >= 0) return { x: best.x, y: best.y };
 
-    // Fallback: take any land tile if map is very crowded
-    for (let y = 3; y < this.height - 3; y++) {
-      for (let x = 3; x < this.width - 3; x++) {
+    for (let y = 4; y < this.height - 4; y++) {
+      for (let x = 4; x < this.width - 4; x++) {
         if (this.terrain[y * this.width + x] !== TERRAIN_WATER) {
           return { x, y };
         }
       }
     }
-    return { x: 10, y: 10 };
+    return { x: 20, y: 20 };
   }
 
   private claimInitialCluster(nationIndex: number, cx: number, cy: number): void {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    // 5x5 rounded starting nation cluster (~21 tiles) clearly visible on the 240x120 World Map
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx * dx + dy * dy > 5) continue;
         const x = cx + dx;
         const y = cy + dy;
         if (x <= 1 || y <= 1 || x >= this.width - 2 || y >= this.height - 2) continue;
         const idx = y * this.width + x;
         if (this.terrain[idx] !== TERRAIN_WATER && this.owners[idx] === 0) {
-          this.owners[idx] = nationIndex;
+          this.setTileOwner(idx, nationIndex);
         }
       }
     }
-    // Guarantee at least center tile
-    this.owners[cy * this.width + cx] = nationIndex;
+    this.setTileOwner(cy * this.width + cx, nationIndex);
   }
 
   private ensureBotPopulation(): void {
@@ -307,10 +334,12 @@ export class ConquestRoom {
         color,
         isBot: true,
         isFreeTicket: false,
-        troops: 6000,
-        maxTroops: 25000,
+        troops: 11000,
+        workers: 3500,
+        maxPop: 48000,
+        troopRatio: 0.78,
         gold: 180,
-        lamports: this.config.isPractice ? 50_000_000 : 0, // Virtual 0.05 SOL in practice, 0 SOL in real lobbies
+        lamports: this.config.isPractice ? 50_000_000 : 0,
         tileCount: 0,
         centroidX: spot.x,
         centroidY: spot.y,
@@ -320,8 +349,8 @@ export class ConquestRoom {
         underAttackUntil: 0,
         alive: true,
         cashoutProcessing: false,
-        botDecisionAt: Date.now() + 800 + Math.random() * 1200,
-        botBuildAt: Date.now() + 4000 + Math.random() * 4000,
+        botDecisionAt: Date.now() + 900 + Math.random() * 1400,
+        botBuildAt: Date.now() + 4000 + Math.random() * 5000,
       };
 
       this.nations.set(idx, bot);
@@ -359,9 +388,11 @@ export class ConquestRoom {
       color,
       isBot: false,
       isFreeTicket: Boolean(params.isFreeTicket),
-      troops: 8500,
-      maxTroops: 28000,
-      gold: 250,
+      troops: 14000,
+      workers: 4000,
+      maxPop: 52000,
+      troopRatio: 0.8,
+      gold: 280,
       lamports: params.netLamports,
       tileCount: 0,
       centroidX: spot.x,
@@ -381,13 +412,15 @@ export class ConquestRoom {
     this.claimInitialCluster(idx, spot.x, spot.y);
     this.recomputeNationStats();
 
-    this.emitToast(`${nation.name} entered the world map!`, 'info');
+    this.emitToast(`🌍 ${nation.name} entered the World Map!`, 'info');
 
     const mapInit: ConquestMapInit = {
       lobbyId: this.config.id,
       width: this.width,
       height: this.height,
+      totalLandTiles: this.totalLandTiles,
       terrain: this.terrain,
+      owners: [...this.owners],
       myNationIndex: idx,
       isPractice: Boolean(this.config.isPractice),
     };
@@ -401,6 +434,12 @@ export class ConquestRoom {
     const n = this.nations.get(idx);
     if (!n || !n.alive) return null;
     return n;
+  }
+
+  public handleSetTroopRatio(socketId: string, ratio: number): void {
+    const nation = this.getNationBySocket(socketId);
+    if (!nation || !Number.isFinite(ratio)) return;
+    nation.troopRatio = Math.max(0.1, Math.min(0.95, ratio));
   }
 
   public handleAttack(socketId: string, targetX: number, targetY: number, ratio: number): void {
@@ -427,7 +466,7 @@ export class ConquestRoom {
     if (targetOwner > 0 && attacker.allies.has(targetOwner)) {
       if (attacker.socketId) {
         this.io.to(attacker.socketId).emit('conquest:error', {
-          message: 'Cannot attack an Ally! Betray alliance first to attack.',
+          message: 'Cannot attack an Ally! Use the radial menu to Betray first.',
         });
       }
       return;
@@ -435,9 +474,8 @@ export class ConquestRoom {
 
     const ratio = Math.max(0.1, Math.min(0.95, Number.isFinite(rawRatio) ? rawRatio : 0.5));
     const sendTroops = Math.floor(attacker.troops * ratio);
-    if (sendTroops < 150) return;
+    if (sendTroops < 200) return;
 
-    // Check if attacker borders targetOwner directly on land
     const hasBorder = this.hasSharedBorder(attacker.index, targetOwner);
     if (hasBorder) {
       attacker.troops -= sendTroops;
@@ -456,20 +494,19 @@ export class ConquestRoom {
       return;
     }
 
-    // Otherwise check if attacker owns a Port to launch a Naval Transport Boat invasion!
+    // Naval Invasion across ocean via owned Port
     const myPorts = Array.from(this.structures.values()).filter(
       (s) => s.ownerIndex === attacker.index && s.type === 'port'
     );
     if (myPorts.length === 0) {
       if (attacker.socketId) {
         this.io.to(attacker.socketId).emit('conquest:error', {
-          message: 'Not adjacent! Build a Port on a coast to launch Naval Invasions across water.',
+          message: 'Not adjacent! Build a Port on a coast to launch Naval Invasions across oceans.',
         });
       }
       return;
     }
 
-    // Pick closest Port to target
     let bestPort = myPorts[0];
     let bestDist = Infinity;
     for (const p of myPorts) {
@@ -490,7 +527,7 @@ export class ConquestRoom {
       targetX: tx,
       targetY: ty,
       color: attacker.color,
-      speed: 9.5,
+      speed: 14,
       troops: sendTroops,
       targetOwnerIndex: targetOwner,
     });
@@ -500,6 +537,14 @@ export class ConquestRoom {
     const nation = this.getNationBySocket(socketId);
     if (!nation) return;
     this.buildStructure(nation, type, rawX, rawY);
+  }
+
+  private getOwnedBuildingCount(nationIndex: number, type: BuildingType): number {
+    let count = 0;
+    for (const s of this.structures.values()) {
+      if (s.ownerIndex === nationIndex && s.type === type) count++;
+    }
+    return count;
   }
 
   private buildStructure(
@@ -519,7 +564,7 @@ export class ConquestRoom {
     if (this.owners[tileIdx] !== nation.index) {
       if (nation.socketId) {
         this.io.to(nation.socketId).emit('conquest:error', {
-          message: 'You can only build structures inside your own territory.',
+          message: 'Structures can only be built inside your own territory.',
         });
       }
       return false;
@@ -528,24 +573,26 @@ export class ConquestRoom {
     if (cfg.requiresCoast && !isCoastalTile(this.terrain, this.width, this.height, x, y)) {
       if (nation.socketId) {
         this.io.to(nation.socketId).emit('conquest:error', {
-          message: 'Ports must be built on a coastal land tile next to water.',
+          message: 'Ports must be built on a coastal tile touching water.',
         });
       }
       return false;
     }
 
-    if (nation.gold < cfg.cost) {
+    const ownedCount = this.getOwnedBuildingCount(nation.index, type);
+    const cost = getEscalatedBuildingCost(type, ownedCount);
+
+    if (nation.gold < cost) {
       if (nation.socketId) {
         this.io.to(nation.socketId).emit('conquest:error', {
-          message: `Need ${cfg.cost} Gold to build ${cfg.label} (you have ${Math.floor(nation.gold)}).`,
+          message: `Need ${cost} Gold to build ${cfg.label} (you have ${Math.floor(nation.gold)}g).`,
         });
       }
       return false;
     }
 
-    // Prevent exact same-tile duplicate building
     for (const s of this.structures.values()) {
-      if (s.x === x && s.y === y) {
+      if (Math.abs(s.x - x) <= 1 && Math.abs(s.y - y) <= 1 && s.x === x && s.y === y) {
         if (nation.socketId) {
           this.io.to(nation.socketId).emit('conquest:error', {
             message: 'A structure already exists on this tile.',
@@ -555,7 +602,7 @@ export class ConquestRoom {
       }
     }
 
-    nation.gold -= cfg.cost;
+    nation.gold -= cost;
     const id = randomId('str');
     this.structures.set(id, {
       id,
@@ -605,7 +652,6 @@ export class ConquestRoom {
     const silo = mySilos[0];
     nation.gold -= cfg.cost;
 
-    // Mark target nation as under attack immediately (combat-log prevention)
     const targetOwner = this.owners[ty * this.width + tx];
     if (targetOwner > 0 && targetOwner !== nation.index) {
       const targetNation = this.nations.get(targetOwner);
@@ -634,7 +680,6 @@ export class ConquestRoom {
     if (!me || !target || !target.alive || me.index === target.index) return;
     if (me.allies.has(target.index)) return;
 
-    // If target already proposed to me (or is a Bot that accepts), form alliance immediately
     if (me.incomingAllianceRequests.has(target.index) || target.isBot) {
       me.incomingAllianceRequests.delete(target.index);
       target.incomingAllianceRequests.delete(me.index);
@@ -648,7 +693,7 @@ export class ConquestRoom {
     if (target.socketId) {
       this.io.to(target.socketId).emit('conquest:toast', {
         id: randomId('ct'),
-        message: `🤝 ${me.name} proposed an Alliance! Click their land to Accept.`,
+        message: `🤝 ${me.name} proposed an Alliance! Click their territory to Accept.`,
         tone: 'diplomacy',
         timestamp: Date.now(),
       } satisfies ConquestEventToast);
@@ -662,7 +707,7 @@ export class ConquestRoom {
 
     me.allies.delete(target.index);
     target.allies.delete(me.index);
-    me.traitorUntil = Date.now() + 30_000; // 30-second traitor defense debuff
+    me.traitorUntil = Date.now() + 30_000;
     this.emitToast(
       `🗡️ ${me.name} BETRAYED ${target.name}! (-40% defense debuff for 30s)`,
       'diplomacy'
@@ -679,24 +724,20 @@ export class ConquestRoom {
     if (!me || !target || !target.alive || !me.allies.has(target.index)) return;
 
     if (kind === 'troops') {
-      const amount = Math.floor(me.troops * 0.2);
-      if (amount < 200) return;
+      const amount = Math.floor(me.troops * 0.25);
+      if (amount < 300) return;
       me.troops -= amount;
-      target.troops = Math.min(target.maxTroops, target.troops + amount);
+      target.troops = Math.min(target.maxPop * target.troopRatio, target.troops + amount);
+      this.emitToast(`⚔️ ${me.name} sent ${(amount / 1000).toFixed(1)}k troops to ${target.name}!`, 'diplomacy');
     } else {
-      const amount = Math.min(100, Math.floor(me.gold * 0.25));
-      if (amount < 20) return;
+      const amount = Math.max(50, Math.floor(me.gold * 0.25));
+      if (me.gold < amount) return;
       me.gold -= amount;
       target.gold += amount;
+      this.emitToast(`💰 ${me.name} sent ${amount}g to ${target.name}!`, 'diplomacy');
     }
   }
 
-  /**
-   * Anytime Cash-Out with Seamless AI Bot Replacement:
-   * - Blocked during 5s combat/nuke grace window to prevent combat-logging.
-   * - Detaches human socket and hands exact territory, troops, gold, structures to AI Bot Controller.
-   * - Settles player's live SOL bounty directly to their connected wallet via EscrowService.
-   */
   public async handleCashOut(socketId: string): Promise<void> {
     const nation = this.getNationBySocket(socketId);
     if (!nation || nation.cashoutProcessing) return;
@@ -721,13 +762,12 @@ export class ConquestRoom {
     const payoutLamports = nation.lamports;
     const walletAddress = nation.walletAddress;
 
-    // Seamless AI Bot Takeover: nation stays alive with exact territory, troops, gold & structures!
     this.socketToNation.delete(socketId);
     nation.socketId = null;
     nation.isBot = true;
     nation.isFreeTicket = false;
     nation.name = `[BOT] ${nation.name.replace(/^\[BOT\]\s*/, '')}`;
-    nation.lamports = 0; // Human withdrew their SOL from vault; bot keeps territory/troops/gold
+    nation.lamports = 0;
     nation.botDecisionAt = now + 500;
     nation.botBuildAt = now + 2000;
     nation.cashoutProcessing = false;
@@ -771,28 +811,30 @@ export class ConquestRoom {
     const nation = this.nations.get(idx);
     if (!nation || !nation.alive) return;
 
-    // If a player disconnects WITHOUT cashing out, AI Bot takes over AND retains their SOL bounty
-    // so remaining players can annex the empire and claim the SOL!
     nation.socketId = null;
     nation.isBot = true;
     nation.name = `[BOT] ${nation.name.replace(/^\[BOT\]\s*/, '')}`;
     nation.botDecisionAt = Date.now() + 500;
     this.emitToast(
-      `🤖 ${nation.name} disconnected — AI Bot took control (SOL bounty remains live!).`,
+      `🤖 ${nation.name} disconnected — AI Bot took control (SOL bounty stays live!).`,
       'info'
     );
   }
 
   private hasSharedBorder(attackerIdx: number, targetOwnerIdx: number): boolean {
-    for (let y = 1; y < this.height - 1; y++) {
-      const row = y * this.width;
-      for (let x = 1; x < this.width - 1; x++) {
+    const w = this.width;
+    const h = this.height;
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
         if (this.owners[row + x] !== attackerIdx) continue;
-        for (const [dx, dy] of DIRS) {
-          const nIdx = (y + dy) * this.width + (x + dx);
-          if (this.terrain[nIdx] !== TERRAIN_WATER && this.owners[nIdx] === targetOwnerIdx) {
-            return true;
-          }
+        if (
+          (this.terrain[row + x + 1] !== TERRAIN_WATER && this.owners[row + x + 1] === targetOwnerIdx) ||
+          (this.terrain[row + x - 1] !== TERRAIN_WATER && this.owners[row + x - 1] === targetOwnerIdx) ||
+          (this.terrain[row + w + x] !== TERRAIN_WATER && this.owners[row + w + x] === targetOwnerIdx) ||
+          (this.terrain[row - w + x] !== TERRAIN_WATER && this.owners[row - w + x] === targetOwnerIdx)
+        ) {
+          return true;
         }
       }
     }
@@ -803,19 +845,17 @@ export class ConquestRoom {
     const t = this.terrain[y * this.width + x];
     let mult = 1.0;
     if (t === TERRAIN_HIGHLANDS) mult = 1.45;
-    else if (t === TERRAIN_MOUNTAINS) mult = 2.1;
+    else if (t === TERRAIN_MOUNTAINS) mult = 2.15;
 
     if (defender) {
-      // Defense Post fortification bonus (+60% in radius 5)
       for (const s of this.structures.values()) {
         if (s.ownerIndex === defender.index && s.type === 'defense') {
-          if (Math.hypot(s.x - x, s.y - y) <= 5.2) {
-            mult *= 1.6;
+          if (Math.hypot(s.x - x, s.y - y) <= 9.2) {
+            mult *= 1.65;
             break;
           }
         }
       }
-      // Traitor defense debuff (-40% for 30s)
       if (now < defender.traitorUntil) {
         mult *= 0.6;
       }
@@ -828,36 +868,43 @@ export class ConquestRoom {
     const dt = Math.min(0.2, (now - this.lastTickAt) / 1000);
     this.lastTickAt = now;
 
-    // Sleep room when zero human players are connected
     if (this.socketToNation.size === 0) return;
 
     this.tickCount++;
 
-    // 1. Population & Passive Gold regeneration
+    // 1. OpenFrontIO Logistic Population Growth (Troops + Workers) & Worker Gold Generation
     for (const n of this.nations.values()) {
       if (!n.alive) continue;
-      // Logistic growth peaking near ~42% capacity
-      const ratio = n.maxTroops > 0 ? Math.min(1, n.troops / n.maxTroops) : 0;
-      const peakCurve = Math.max(0.15, 1 - Math.pow((ratio - 0.42) / 0.62, 2));
-      const growthPerSec = (180 + n.maxTroops * 0.045) * peakCurve;
-      n.troops = Math.min(n.maxTroops, n.troops + growthPerSec * dt);
 
-      // Passive gold from territory
-      n.gold += (2.5 + n.tileCount * 0.14) * dt;
+      const totalPop = n.troops + n.workers;
+      const ratio = n.maxPop > 0 ? Math.min(1, totalPop / n.maxPop) : 0;
+      // Peaks sharply around ~42% of maxPop just like OpenFrontIO
+      const peakCurve = Math.max(0.14, 1 - Math.pow((ratio - 0.42) / 0.6, 2));
+      const popGrowthPerSec = (240 + Math.pow(Math.max(1000, n.maxPop), 0.78) * 0.62) * peakCurve;
+      const newTotalPop = Math.min(n.maxPop, totalPop + popGrowthPerSec * dt);
+
+      // Rebalance gently toward player's chosen Troop/Worker ratio
+      const targetTroops = newTotalPop * n.troopRatio;
+      const targetWorkers = newTotalPop * (1 - n.troopRatio);
+      n.troops += (targetTroops - n.troops) * Math.min(1, dt * 1.4);
+      n.workers += (targetWorkers - n.workers) * Math.min(1, dt * 1.4);
+
+      // Workers generate Gold + tiny base territory tax
+      n.gold += (1.8 + n.workers * 0.0024 + n.tileCount * 0.05) * dt;
     }
 
-    // 2. Structure Spawners (Ports -> Trade Ships, Factories -> Supply Trains)
+    // 2. Trade Ships (Ports) & Supply Trains (Factories -> Cities)
     for (const s of this.structures.values()) {
       const owner = this.nations.get(s.ownerIndex);
       if (!owner || !owner.alive) continue;
 
-      if (s.type === 'port' && now - s.lastSpawnAt >= 7500) {
-        // Find another Port to trade with
+      if (s.type === 'port' && now - s.lastSpawnAt >= 8000) {
         const otherPorts = Array.from(this.structures.values()).filter(
           (p) => p.type === 'port' && p.id !== s.id
         );
-        if (otherPorts.length > 0 && this.units.length < 48) {
+        if (otherPorts.length > 0 && this.units.length < 60) {
           const dest = otherPorts[Math.floor(Math.random() * otherPorts.length)];
+          const dist = Math.hypot(dest.x - s.x, dest.y - s.y);
           s.lastSpawnAt = now;
           this.units.push({
             id: randomId('ship'),
@@ -868,16 +915,16 @@ export class ConquestRoom {
             targetX: dest.x,
             targetY: dest.y,
             color: '#fbbf24',
-            speed: 7.5,
+            speed: 12,
             targetOwnerIndex: dest.ownerIndex,
-            goldReward: 55,
+            goldReward: Math.round(60 + dist * 2.5),
           });
         }
-      } else if (s.type === 'factory' && now - s.lastSpawnAt >= 6500) {
+      } else if (s.type === 'factory' && now - s.lastSpawnAt >= 7000) {
         const myCities = Array.from(this.structures.values()).filter(
           (c) => c.type === 'city' && c.ownerIndex === owner.index
         );
-        if (myCities.length > 0 && this.units.length < 48) {
+        if (myCities.length > 0 && this.units.length < 60) {
           const dest = myCities[Math.floor(Math.random() * myCities.length)];
           s.lastSpawnAt = now;
           this.units.push({
@@ -889,8 +936,8 @@ export class ConquestRoom {
             targetX: dest.x,
             targetY: dest.y,
             color: '#34d399',
-            speed: 10,
-            goldReward: 65,
+            speed: 15,
+            goldReward: 95,
           });
         }
       }
@@ -899,10 +946,10 @@ export class ConquestRoom {
     // 3. Process Active Frontier Attack Waves
     this.processAttacks(now);
 
-    // 4. Move Units (Trade Ships, Trains, Naval Invasions, Atom/Hydrogen Bombs)
+    // 4. Move Units (Trade Ships, Trains, Naval Invasions, Nukes)
     this.processUnits(dt, now);
 
-    // 5. Recompute nation tile counts, centroids, maxTroops, and check Annexations!
+    // 5. Recompute nation stats & centroids
     this.recomputeNationStats();
 
     // 6. Prune expired explosions
@@ -911,14 +958,14 @@ export class ConquestRoom {
     // 7. Run AI Bot state-machine controller
     this.updateBots(now);
 
-    // 8. Broadcast state snapshot at 6Hz (every 2nd 12Hz tick) — crisp & lightweight
-    if (this.tickCount % 2 === 0) {
-      this.broadcastState(now);
-    }
+    // 8. Broadcast delta-compressed snapshot at 10Hz
+    this.broadcastState(now);
   }
 
   private processAttacks(now: number): void {
     const remaining: AttackWave[] = [];
+    const w = this.width;
+    const h = this.height;
 
     for (const atk of this.attacks) {
       const attacker = this.nations.get(atk.attackerIndex);
@@ -928,24 +975,20 @@ export class ConquestRoom {
         atk.targetOwnerIndex > 0 ? this.nations.get(atk.targetOwnerIndex) ?? null : null;
       if (defender && (!defender.alive || attacker.allies.has(defender.index))) continue;
 
-      // Gather frontier candidate tiles belonging to targetOwnerIndex adjacent to attacker
       const candidates: { x: number; y: number; dist: number }[] = [];
-      for (let y = 1; y < this.height - 1; y++) {
-        const row = y * this.width;
-        for (let x = 1; x < this.width - 1; x++) {
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
           const idx = row + x;
           if (this.terrain[idx] === TERRAIN_WATER || this.owners[idx] !== atk.targetOwnerIndex) {
             continue;
           }
-          // Check if adjacent to attacker
-          let touchesAttacker = false;
-          for (const [dx, dy] of DIRS) {
-            if (this.owners[(y + dy) * this.width + (x + dx)] === attacker.index) {
-              touchesAttacker = true;
-              break;
-            }
-          }
-          if (touchesAttacker) {
+          if (
+            this.owners[idx + 1] === attacker.index ||
+            this.owners[idx - 1] === attacker.index ||
+            this.owners[idx + w] === attacker.index ||
+            this.owners[idx - w] === attacker.index
+          ) {
             candidates.push({ x, y, dist: Math.hypot(x - atk.focusX, y - atk.focusY) });
           }
         }
@@ -953,21 +996,21 @@ export class ConquestRoom {
 
       if (candidates.length === 0) continue;
 
-      // Sort closest to click focus so borders expand naturally toward target
       candidates.sort((a, b) => a.dist - b.dist);
 
-      // Capture up to 10 frontier tiles per tick for smooth real-time border animation
-      const maxCaptures = Math.min(10, candidates.length);
+      // World-scale fluid frontier expansion (up to 36 tiles per tick)
+      const dynamicSpeed = Math.min(36, Math.max(10, Math.floor(Math.sqrt(atk.troopsRemaining) * 0.32)));
+      const maxCaptures = Math.min(dynamicSpeed, candidates.length);
+
       for (let i = 0; i < maxCaptures; i++) {
         const tile = candidates[i];
         const mult = this.getTileDefenseMultiplier(tile.x, tile.y, defender, now);
         const defenderDensity = defender
-          ? Math.max(40, defender.troops / Math.max(1, defender.tileCount))
-          : 55;
+          ? Math.max(35, defender.troops / Math.max(1, defender.tileCount))
+          : 42;
         const captureCost = Math.ceil(defenderDensity * mult);
 
         if (atk.troopsRemaining < captureCost) {
-          // Skirmish attrition if attacking an enemy nation
           if (defender && atk.troopsRemaining > 0) {
             defender.troops = Math.max(0, defender.troops - atk.troopsRemaining * 0.65);
           }
@@ -981,9 +1024,8 @@ export class ConquestRoom {
           defender.underAttackUntil = now + 5000;
         }
 
-        this.owners[tile.y * this.width + tile.x] = attacker.index;
+        this.setTileOwner(tile.y * w + tile.x, attacker.index);
 
-        // Transfer any structure on the captured tile
         for (const s of this.structures.values()) {
           if (s.x === tile.x && s.y === tile.y) {
             s.ownerIndex = attacker.index;
@@ -991,7 +1033,6 @@ export class ConquestRoom {
         }
       }
 
-      // Check full annexation immediately
       if (defender) {
         let defTiles = 0;
         for (let i = 0; i < this.owners.length; i++) {
@@ -1002,8 +1043,7 @@ export class ConquestRoom {
         }
         if (defTiles === 0) {
           this.handleAnnexation(attacker, defender);
-          // Return remaining wave troops to attacker
-          attacker.troops = Math.min(attacker.maxTroops, attacker.troops + atk.troopsRemaining);
+          attacker.troops = Math.min(attacker.maxPop * attacker.troopRatio, attacker.troops + atk.troopsRemaining);
           continue;
         }
       }
@@ -1011,7 +1051,7 @@ export class ConquestRoom {
       if (atk.troopsRemaining >= 60) {
         remaining.push(atk);
       } else if (atk.troopsRemaining > 0) {
-        attacker.troops = Math.min(attacker.maxTroops, attacker.troops + atk.troopsRemaining);
+        attacker.troops = Math.min(attacker.maxPop * attacker.troopRatio, attacker.troops + atk.troopsRemaining);
       }
     }
 
@@ -1027,20 +1067,19 @@ export class ConquestRoom {
       const dist = Math.hypot(dx, dy);
       const step = u.speed * dt;
 
-      // SAM Launcher air-defense check for incoming nukes
       if (u.kind === 'atom_bomb' || u.kind === 'hydrogen_bomb') {
         let intercepted = false;
         for (const s of this.structures.values()) {
           if (s.type !== 'sam' || s.ownerIndex === u.ownerIndex) continue;
           const samOwner = this.nations.get(s.ownerIndex);
           if (!samOwner || !samOwner.alive || samOwner.allies.has(u.ownerIndex)) continue;
-          if (Math.hypot(s.x - u.x, s.y - u.y) <= 9.0) {
+          if (Math.hypot(s.x - u.x, s.y - u.y) <= 16.0) {
             intercepted = true;
             this.explosions.push({
               id: randomId('exp'),
               x: u.x,
               y: u.y,
-              radius: 3,
+              radius: 5,
               kind: 'intercept',
               createdAt: now,
             });
@@ -1051,8 +1090,7 @@ export class ConquestRoom {
         if (intercepted) continue;
       }
 
-      if (dist <= step + 0.5) {
-        // Unit reached destination!
+      if (dist <= step + 0.6) {
         this.onUnitArrived(u, now);
         continue;
       }
@@ -1070,7 +1108,7 @@ export class ConquestRoom {
     if (!owner || !owner.alive) return;
 
     if (u.kind === 'trade_ship') {
-      const reward = u.goldReward ?? 55;
+      const reward = u.goldReward ?? 80;
       owner.gold += reward;
       if (u.targetOwnerIndex && u.targetOwnerIndex !== owner.index) {
         const partner = this.nations.get(u.targetOwnerIndex);
@@ -1080,7 +1118,7 @@ export class ConquestRoom {
     }
 
     if (u.kind === 'train') {
-      owner.gold += u.goldReward ?? 65;
+      owner.gold += u.goldReward ?? 95;
       return;
     }
 
@@ -1092,13 +1130,12 @@ export class ConquestRoom {
       const targetOwner = this.owners[tileIdx];
       if (targetOwner > 0 && owner.allies.has(targetOwner)) return;
 
-      // Establish a beachhead tile and start a frontier attack wave!
-      this.owners[tileIdx] = owner.index;
+      this.setTileOwner(tileIdx, owner.index);
       this.attacks.push({
         id: randomId('nav_atk'),
         attackerIndex: owner.index,
         targetOwnerIndex: targetOwner,
-        troopsRemaining: u.troops ?? 1500,
+        troopsRemaining: u.troops ?? 2500,
         focusX: tx,
         focusY: ty,
       });
@@ -1126,7 +1163,6 @@ export class ConquestRoom {
 
       const affectedNations = new Set<number>();
 
-      // Wipe enemy tiles & structures inside blast radius
       for (let y = Math.max(1, cy - radius); y <= Math.min(this.height - 2, cy + radius); y++) {
         for (let x = Math.max(1, cx - radius); x <= Math.min(this.width - 2, cx + radius); x++) {
           if (Math.hypot(x - cx, y - cy) > radius) continue;
@@ -1135,7 +1171,7 @@ export class ConquestRoom {
           const prevOwner = this.owners[idx];
           if (prevOwner > 0 && prevOwner !== owner.index) {
             affectedNations.add(prevOwner);
-            this.owners[idx] = 0; // Scorched back to unclaimed land
+            this.setTileOwner(idx, 0);
           }
         }
       }
@@ -1146,11 +1182,10 @@ export class ConquestRoom {
         }
       }
 
-      // Heavy troop casualties & check for nuclear annexation
       for (const victimIdx of affectedNations) {
         const victim = this.nations.get(victimIdx);
         if (!victim || !victim.alive) continue;
-        victim.troops = Math.floor(victim.troops * (nukeType === 'hydrogen' ? 0.25 : 0.55));
+        victim.troops = Math.floor(victim.troops * (nukeType === 'hydrogen' ? 0.2 : 0.5));
         victim.underAttackUntil = now + 6000;
 
         let tilesLeft = 0;
@@ -1175,13 +1210,12 @@ export class ConquestRoom {
     const isFreeBoostTarget = victim.isFreeTicket && bountyLamports === 0;
     victim.lamports = 0;
     conqueror.lamports += bountyLamports;
-    conqueror.gold += Math.floor(victim.gold * 0.5) + (isFreeBoostTarget ? 400 : 120);
+    conqueror.gold += Math.floor(victim.gold * 0.5) + (isFreeBoostTarget ? 450 : 150);
 
     if (isFreeBoostTarget) {
-      conqueror.troops = Math.min(conqueror.maxTroops, conqueror.troops + 15000);
+      conqueror.troops = Math.min(conqueror.maxPop, conqueror.troops + 18000);
     }
 
-    // Clear alliances
     for (const other of this.nations.values()) {
       other.allies.delete(victim.index);
       other.incomingAllianceRequests.delete(victim.index);
@@ -1190,7 +1224,7 @@ export class ConquestRoom {
     const bountySol = bountyLamports / 1_000_000_000;
     if (isFreeBoostTarget) {
       this.emitToast(
-        `⚡ ${conqueror.name} annexed ${victim.name} (+400 Gold & +15k Troop Surge!)`,
+        `⚡ ${conqueror.name} annexed ${victim.name} (+450 Gold & +18k Troop Surge!)`,
         'kill'
       );
     } else if (bountySol > 0) {
@@ -1204,7 +1238,6 @@ export class ConquestRoom {
       this.emitToast(`🏴 ${conqueror.name} annexed ${victim.name}!`, 'kill');
     }
 
-    // Log real-SOL annexations to Prisma KillEvent (shows up in Hall of Fame!)
     if (!this.config.isPractice && bountyLamports > 0 && !conqueror.isBot) {
       prisma.killEvent
         .create({
@@ -1229,7 +1262,6 @@ export class ConquestRoom {
       victim.socketId = null;
     }
 
-    // Keep bot population lively
     this.ensureBotPopulation();
   }
 
@@ -1241,9 +1273,11 @@ export class ConquestRoom {
       }
     }
 
-    for (let y = 0; y < this.height; y++) {
-      const row = y * this.width;
-      for (let x = 0; x < this.width; x++) {
+    const w = this.width;
+    const h = this.height;
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
         const owner = this.owners[row + x];
         if (owner === 0) continue;
         const entry = sums.get(owner);
@@ -1270,22 +1304,29 @@ export class ConquestRoom {
         n.centroidX = stats.sx / stats.count;
         n.centroidY = stats.sy / stats.count;
       }
-      n.maxTroops = 18000 + stats.count * 380 + stats.cities * 12000;
-      if (n.troops > n.maxTroops) n.troops = n.maxTroops;
+      // OpenFrontIO-style nonlinear maxPop scaling
+      n.maxPop = Math.floor(2 * (Math.pow(stats.count, 0.62) * 900 + 20000) + stats.cities * 25000);
+      if (n.troops + n.workers > n.maxPop) {
+        const scale = n.maxPop / Math.max(1, n.troops + n.workers);
+        n.troops *= scale;
+        n.workers *= scale;
+      }
     }
   }
 
   private updateBots(now: number): void {
+    const w = this.width;
+    const h = this.height;
+
     for (const bot of this.nations.values()) {
       if (!bot.alive || !bot.isBot) continue;
 
-      // Build Cities / Defense Posts / Ports periodically
-      if (now >= bot.botBuildAt && bot.gold >= 180) {
-        bot.botBuildAt = now + 6000 + Math.random() * 5000;
+      if (now >= bot.botBuildAt && bot.gold >= 200) {
+        bot.botBuildAt = now + 7000 + Math.random() * 6000;
         const myTiles: { x: number; y: number }[] = [];
-        for (let y = 2; y < this.height - 2; y++) {
-          for (let x = 2; x < this.width - 2; x++) {
-            if (this.owners[y * this.width + x] === bot.index) {
+        for (let y = 2; y < h - 2; y += 2) {
+          for (let x = 2; x < w - 2; x += 2) {
+            if (this.owners[y * w + x] === bot.index) {
               myTiles.push({ x, y });
             }
           }
@@ -1297,7 +1338,7 @@ export class ConquestRoom {
             this.buildStructure(bot, 'city', pick.x, pick.y);
           } else if (roll < 0.78) {
             this.buildStructure(bot, 'defense', pick.x, pick.y);
-          } else if (isCoastalTile(this.terrain, this.width, this.height, pick.x, pick.y)) {
+          } else if (isCoastalTile(this.terrain, w, h, pick.x, pick.y)) {
             this.buildStructure(bot, 'port', pick.x, pick.y);
           } else {
             this.buildStructure(bot, 'factory', pick.x, pick.y);
@@ -1306,23 +1347,22 @@ export class ConquestRoom {
       }
 
       if (now < bot.botDecisionAt) continue;
-      bot.botDecisionAt = now + 1100 + Math.random() * 1400;
+      bot.botDecisionAt = now + 1200 + Math.random() * 1600;
 
-      // Smart population management: wait until >= 38% of max capacity before expanding
-      if (bot.troops < bot.maxTroops * 0.38) continue;
+      // OpenFront AI growth discipline: wait until >= 40% of maxPop before launching waves
+      if (bot.troops + bot.workers < bot.maxPop * 0.4) continue;
 
-      // Scan border for unclaimed land first, then weaker non-allied neighbor
       let unclaimedTarget: { x: number; y: number } | null = null;
       let weakEnemyTarget: { x: number; y: number; troops: number } | null = null;
 
-      for (let y = 1; y < this.height - 1; y++) {
-        const row = y * this.width;
-        for (let x = 1; x < this.width - 1; x++) {
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        for (let x = 1; x < w - 1; x++) {
           if (this.owners[row + x] !== bot.index) continue;
           for (const [dx, dy] of DIRS) {
             const nx = x + dx;
             const ny = y + dy;
-            const nIdx = ny * this.width + nx;
+            const nIdx = ny * w + nx;
             if (this.terrain[nIdx] === TERRAIN_WATER) continue;
             const neighborOwner = this.owners[nIdx];
             if (neighborOwner === bot.index) continue;
@@ -1334,7 +1374,7 @@ export class ConquestRoom {
               if (
                 enemy &&
                 enemy.alive &&
-                enemy.troops < bot.troops * 0.85 &&
+                enemy.troops < bot.troops * 0.82 &&
                 (!weakEnemyTarget || enemy.troops < weakEnemyTarget.troops)
               ) {
                 weakEnemyTarget = { x: nx, y: ny, troops: enemy.troops };
@@ -1353,6 +1393,12 @@ export class ConquestRoom {
   }
 
   private broadcastState(now: number): void {
+    const ownerDeltas: number[] = [];
+    for (const [tileIdx, newOwner] of this.pendingOwnerDeltas.entries()) {
+      ownerDeltas.push(tileIdx, newOwner);
+    }
+    this.pendingOwnerDeltas.clear();
+
     const netNations: NetNation[] = [];
     for (const n of this.nations.values()) {
       if (!n.alive) continue;
@@ -1364,7 +1410,9 @@ export class ConquestRoom {
         isBot: n.isBot,
         isFreeTicket: n.isFreeTicket,
         troops: Math.floor(n.troops),
-        maxTroops: Math.floor(n.maxTroops),
+        workers: Math.floor(n.workers),
+        maxPop: Math.floor(n.maxPop),
+        troopRatio: n.troopRatio,
         gold: Math.floor(n.gold),
         lamports: n.lamports,
         tileCount: n.tileCount,
@@ -1404,7 +1452,7 @@ export class ConquestRoom {
         width: this.width,
         height: this.height,
         isPractice: Boolean(this.config.isPractice),
-        owners: this.owners,
+        ownerDeltas,
         nations: netNations,
         structures: netStructures,
         units: netUnits,

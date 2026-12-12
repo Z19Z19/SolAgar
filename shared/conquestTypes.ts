@@ -18,9 +18,9 @@ export const CONQUEST_LOBBIES: Record<ConquestLobbyId, ConquestLobbyConfig> = {
     name: 'Practice Conquest',
     buyInSol: 0,
     buyInLamports: 0,
-    mapWidth: 96,
-    mapHeight: 60,
-    maxBots: 8,
+    mapWidth: 240,
+    mapHeight: 120,
+    maxBots: 18,
     accentColor: '#38bdf8',
     isPractice: true,
   },
@@ -29,9 +29,9 @@ export const CONQUEST_LOBBIES: Record<ConquestLobbyId, ConquestLobbyConfig> = {
     name: 'Micro Conquest',
     buyInSol: 0.05,
     buyInLamports: 50_000_000,
-    mapWidth: 96,
-    mapHeight: 60,
-    maxBots: 5,
+    mapWidth: 240,
+    mapHeight: 120,
+    maxBots: 14,
     accentColor: '#10b981',
   },
   'front-standard': {
@@ -39,9 +39,9 @@ export const CONQUEST_LOBBIES: Record<ConquestLobbyId, ConquestLobbyConfig> = {
     name: 'Standard Conquest',
     buyInSol: 0.25,
     buyInLamports: 250_000_000,
-    mapWidth: 96,
-    mapHeight: 60,
-    maxBots: 4,
+    mapWidth: 240,
+    mapHeight: 120,
+    maxBots: 12,
     accentColor: '#a855f7',
   },
 };
@@ -57,7 +57,7 @@ export type BuildingType = 'city' | 'port' | 'factory' | 'defense' | 'silo' | 's
 export interface BuildingCostConfig {
   type: BuildingType;
   label: string;
-  cost: number;
+  baseCost: number;
   description: string;
   requiresCoast?: boolean;
 }
@@ -66,41 +66,46 @@ export const BUILDING_CONFIGS: Record<BuildingType, BuildingCostConfig> = {
   city: {
     type: 'city',
     label: 'City',
-    cost: 150,
-    description: '+12k max pop & train hub',
+    baseCost: 150,
+    description: '+25k max pop & train hub',
   },
   port: {
     type: 'port',
     label: 'Port',
-    cost: 200,
+    baseCost: 200,
     description: 'Trade ships & naval invasions',
     requiresCoast: true,
   },
   factory: {
     type: 'factory',
     label: 'Factory',
-    cost: 220,
+    baseCost: 220,
     description: 'Automated gold trains to Cities',
   },
   defense: {
     type: 'defense',
     label: 'Defense Post',
-    cost: 180,
-    description: '+60% defense in radius 5',
+    baseCost: 180,
+    description: '+65% defense in radius 9',
   },
   silo: {
     type: 'silo',
     label: 'Missile Silo',
-    cost: 400,
-    description: 'Launch Atom & Hydrogen Bombs',
+    baseCost: 450,
+    description: 'Launch Atom & H-Bombs',
   },
   sam: {
     type: 'sam',
     label: 'SAM Launcher',
-    cost: 260,
-    description: 'Intercepts nukes in radius 9',
+    baseCost: 300,
+    description: 'Intercepts nukes in radius 16',
   },
 };
+
+export function getEscalatedBuildingCost(type: BuildingType, ownedCount: number): number {
+  const base = BUILDING_CONFIGS[type].baseCost;
+  return Math.round(base * Math.pow(1.22, Math.min(ownedCount, 10)));
+}
 
 export type NukeType = 'atom' | 'hydrogen';
 
@@ -111,16 +116,16 @@ export const NUKE_CONFIGS: Record<
   atom: {
     type: 'atom',
     label: 'Atom Bomb',
-    cost: 300,
-    radius: 5,
-    speedTilesPerSec: 18,
+    cost: 350,
+    radius: 7,
+    speedTilesPerSec: 28,
   },
   hydrogen: {
     type: 'hydrogen',
     label: 'Hydrogen Bomb',
-    cost: 750,
-    radius: 10,
-    speedTilesPerSec: 13,
+    cost: 900,
+    radius: 15,
+    speedTilesPerSec: 20,
   },
 };
 
@@ -160,7 +165,9 @@ export interface NetNation {
   isBot: boolean;
   isFreeTicket: boolean;
   troops: number;
-  maxTroops: number;
+  workers: number;
+  maxPop: number;
+  troopRatio: number; // 0.1 .. 0.95 (rest are workers generating gold)
   gold: number;
   lamports: number;
   tileCount: number;
@@ -177,7 +184,9 @@ export interface ConquestMapInit {
   lobbyId: ConquestLobbyId;
   width: number;
   height: number;
+  totalLandTiles: number;
   terrain: number[]; // flat array length = width * height
+  owners: number[]; // initial full ownership snapshot
   myNationIndex: number;
   isPractice: boolean;
 }
@@ -188,7 +197,8 @@ export interface ConquestStateSnapshot {
   width: number;
   height: number;
   isPractice: boolean;
-  owners: number[]; // flat array length = width * height (0 = unclaimed, 1..N = nation index)
+  // Delta-compressed tile ownership changes: [tileIdx, newOwner, tileIdx, newOwner, ...]
+  ownerDeltas: number[];
   nations: NetNation[];
   structures: NetStructure[];
   units: NetMovingUnit[];
