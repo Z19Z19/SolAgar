@@ -170,12 +170,12 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
 
       let cssW = window.innerWidth;
       let cssH = window.innerHeight;
-      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      let dpr = 1;
 
       const resize = () => {
         cssW = window.innerWidth;
         cssH = window.innerHeight;
-        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        dpr = cssW >= 1280 ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
         canvas.width = Math.floor(cssW * dpr);
         canvas.height = Math.floor(cssH * dpr);
         canvas.style.width = `${cssW}px`;
@@ -190,6 +190,10 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
       let dragStartY = 0;
       let camStartX = 0;
       let camStartY = 0;
+      let pinchStartDist = 0;
+      let pinchStartZoom = 1;
+      let touchTapX = 0;
+      let touchTapY = 0;
       const keysHeld = new Set<string>();
 
       const screenToTile = (clientX: number, clientY: number) => {
@@ -200,6 +204,29 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
           tx: Math.floor(worldX / TILE_PX),
           ty: Math.floor(worldY / TILE_PX),
         };
+      };
+
+      const openRadialAtClientPoint = (clientX: number, clientY: number, shiftKey = false) => {
+        const { tx, ty } = screenToTile(clientX, clientY);
+        if (tx < 0 || ty < 0 || tx >= w || ty >= h) return;
+        const terrain = mapInit.terrain[ty * w + tx];
+        if (terrain === TERRAIN_WATER) return;
+
+        if (shiftKey) {
+          onQuickAttackRef.current(tx, ty);
+          return;
+        }
+
+        const ownerIndex = localOwners[ty * w + tx];
+        onOpenRadialRef.current({
+          screenX: clientX,
+          screenY: clientY,
+          tileX: tx,
+          tileY: ty,
+          ownerIndex,
+          terrain,
+          isCoastal: isCoastal(mapInit.terrain, w, h, tx, ty),
+        });
       };
 
       const onMouseDown = (e: MouseEvent) => {
@@ -225,29 +252,59 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
       const onMouseUp = (e: MouseEvent) => {
         if (!isDragging) return;
         isDragging = false;
-
         if (!dragMoved) {
-          const { tx, ty } = screenToTile(e.clientX, e.clientY);
-          if (tx < 0 || ty < 0 || tx >= w || ty >= h) return;
-          const terrain = mapInit.terrain[ty * w + tx];
-          if (terrain === TERRAIN_WATER) return;
+          openRadialAtClientPoint(e.clientX, e.clientY, e.shiftKey);
+        }
+      };
 
-          // Shift+Click for instant rapid attack/expand
-          if (e.shiftKey) {
-            onQuickAttackRef.current(tx, ty);
-            return;
+      const onTouchStart = (e: TouchEvent) => {
+        if (e.touches.length === 1) {
+          const t = e.touches[0];
+          isDragging = true;
+          dragMoved = false;
+          dragStartX = t.clientX;
+          dragStartY = t.clientY;
+          touchTapX = t.clientX;
+          touchTapY = t.clientY;
+          camStartX = cameraRef.current.x;
+          camStartY = cameraRef.current.y;
+          pinchStartDist = 0;
+        } else if (e.touches.length === 2) {
+          isDragging = false;
+          dragMoved = true;
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+          pinchStartZoom = cameraRef.current.zoom;
+        }
+      };
+
+      const onTouchMove = (e: TouchEvent) => {
+        if (e.touches.length === 1 && isDragging) {
+          const t = e.touches[0];
+          const dx = t.clientX - dragStartX;
+          const dy = t.clientY - dragStartY;
+          if (Math.hypot(dx, dy) > 8) dragMoved = true;
+          if (dragMoved) {
+            cameraRef.current.x = camStartX - dx / cameraRef.current.zoom;
+            cameraRef.current.y = camStartY - dy / cameraRef.current.zoom;
           }
+        } else if (e.touches.length === 2 && pinchStartDist > 0) {
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+          const scale = dist / pinchStartDist;
+          cameraRef.current.zoom = Math.max(0.45, Math.min(4.2, pinchStartZoom * scale));
+        }
+      };
 
-          const ownerIndex = localOwners[ty * w + tx];
-          onOpenRadialRef.current({
-            screenX: e.clientX,
-            screenY: e.clientY,
-            tileX: tx,
-            tileY: ty,
-            ownerIndex,
-            terrain,
-            isCoastal: isCoastal(mapInit.terrain, w, h, tx, ty),
-          });
+      const onTouchEnd = (e: TouchEvent) => {
+        if (e.touches.length === 0) {
+          if (isDragging && !dragMoved) {
+            openRadialAtClientPoint(touchTapX, touchTapY, false);
+          }
+          isDragging = false;
+          pinchStartDist = 0;
         }
       };
 
@@ -269,6 +326,9 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
       canvas.addEventListener('mousedown', onMouseDown);
       window.addEventListener('mousemove', onMouseMove, { passive: true });
       window.addEventListener('mouseup', onMouseUp);
+      canvas.addEventListener('touchstart', onTouchStart, { passive: true });
+      canvas.addEventListener('touchmove', onTouchMove, { passive: true });
+      canvas.addEventListener('touchend', onTouchEnd, { passive: true });
       canvas.addEventListener('contextmenu', onContextMenu);
       canvas.addEventListener('wheel', onWheel, { passive: false });
       window.addEventListener('keydown', onKeyDown);
@@ -449,7 +509,7 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
             ctx.restore();
           }
 
-          // 6. High-Contrast Readable Nation Labels
+          // 6. Fast High-Contrast Nation Labels (drop-shadow fillText, zero strokeText overhead)
           for (const n of snap.nations) {
             if (!n.alive || n.tileCount <= 0) continue;
             const lx = n.centroidX * TILE_PX + TILE_PX / 2;
@@ -464,23 +524,23 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
               );
 
             const baseSize = Math.max(11, Math.min(22, 10 + Math.sqrt(n.tileCount) * 0.35));
-            const fontSize = baseSize / Math.pow(cam.zoom, 0.25);
+            const fontSize = Math.round((baseSize / Math.pow(cam.zoom, 0.25)) / 2) * 2;
 
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.lineWidth = Math.max(3, fontSize * 0.26);
-            ctx.strokeStyle = 'rgba(2, 6, 23, 0.95)';
 
             ctx.font = `800 ${fontSize}px Inter, sans-serif`;
             const nameLabel = isMe ? `★ ${n.name}` : isAlly ? `🤝 ${n.name}` : n.name;
-            ctx.strokeText(nameLabel, lx, ly - fontSize * 0.8);
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
+            ctx.fillText(nameLabel, lx + 1.5, ly - fontSize * 0.8 + 1.5);
             ctx.fillStyle = isMe ? '#ffffff' : isAlly ? '#6ee7b7' : '#f1f5f9';
             ctx.fillText(nameLabel, lx, ly - fontSize * 0.8);
 
-            const subSize = Math.max(9.5, fontSize * 0.78);
+            const subSize = Math.max(10, Math.round((fontSize * 0.78) / 2) * 2);
             ctx.font = `700 ${subSize}px "JetBrains Mono", monospace`;
             const troopStr = `${(n.troops / 1000).toFixed(1)}k`;
-            ctx.strokeText(troopStr, lx, ly + fontSize * 0.15);
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
+            ctx.fillText(troopStr, lx + 1.5, ly + fontSize * 0.15 + 1.5);
             ctx.fillStyle = '#e2e8f0';
             ctx.fillText(troopStr, lx, ly + fontSize * 0.15);
 
@@ -492,7 +552,8 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
                 ? `${solVal.toFixed(3)} ${snap.isPractice ? 'vSOL' : 'SOL'}`
                 : '';
             if (solLabel) {
-              ctx.strokeText(solLabel, lx, ly + fontSize * 1.05);
+              ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
+              ctx.fillText(solLabel, lx + 1.5, ly + fontSize * 1.05 + 1.5);
               ctx.fillStyle = n.isFreeTicket && n.lamports === 0 ? '#38bdf8' : '#34d399';
               ctx.fillText(solLabel, lx, ly + fontSize * 1.05);
             }
@@ -510,6 +571,9 @@ export const ConquestCanvas = React.forwardRef<ConquestCanvasHandle, ConquestCan
         canvas.removeEventListener('mousedown', onMouseDown);
         window.removeEventListener('mousemove', onMouseMove);
         window.removeEventListener('mouseup', onMouseUp);
+        canvas.removeEventListener('touchstart', onTouchStart);
+        canvas.removeEventListener('touchmove', onTouchMove);
+        canvas.removeEventListener('touchend', onTouchEnd);
         canvas.removeEventListener('contextmenu', onContextMenu);
         canvas.removeEventListener('wheel', onWheel);
         window.removeEventListener('keydown', onKeyDown);

@@ -7,7 +7,9 @@ body {
   background-color: #07090e;
   color: #f8fafc;
   overflow-x: hidden;
+  overscroll-behavior: none;
   user-select: none;
+  -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
 

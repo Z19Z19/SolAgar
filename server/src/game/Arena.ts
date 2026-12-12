@@ -1133,10 +1133,10 @@ export class Arena {
       const centerX = totalMass > 0 ? sumX / totalMass : this.tier.arenaSize / 2;
       const centerY = totalMass > 0 ? sumY / totalMass : this.tier.arenaSize / 2;
 
-      // Dynamic viewport radius based on total mass (interest management)
+      // Dynamic viewport radius based on total mass (tight padding for crisp mobile/battery perf)
       const zoom = Math.max(0.35, Math.min(1.0, 28 / Math.pow(Math.max(20, totalMass), 0.35)));
-      const viewW = 1920 / zoom + 400;
-      const viewH = 1080 / zoom + 400;
+      const viewW = 1920 / zoom + 180;
+      const viewH = 1080 / zoom + 180;
       const viewBounds = {
         x: centerX - viewW / 2,
         y: centerY - viewH / 2,

@@ -49,6 +49,7 @@ export function ConquestGame({
   const [troopRatio, setTroopRatio] = useState(0.8);
   const [radialTarget, setRadialTarget] = useState<RadialTarget | null>(null);
   const [cashingOut, setCashingOut] = useState(false);
+  const [showMobileBoard, setShowMobileBoard] = useState(false);
 
   // Close radial menu on Escape
   useEffect(() => {
@@ -152,56 +153,58 @@ export function ConquestGame({
         />
       )}
 
-      {/* Clean, High-Readability Tactical HUD */}
-      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-5">
+      {/* Clean, High-Readability Tactical HUD (zero backdrop-blur for 2x battery/mobile FPS) */}
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-5">
         {/* Top Row: Clean Empire Header + Toasts + Leaderboard */}
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex items-start justify-between gap-2 sm:gap-4">
           {/* Top-Left: Spacious Empire Stat Card */}
-          <div className="pointer-events-auto rounded-2xl bg-[#090f1d]/92 backdrop-blur-md border border-slate-700/80 px-5 py-3.5 shadow-2xl min-w-[270px] sm:min-w-[310px]">
-            <div className="flex items-center justify-between gap-3">
+          <div className="pointer-events-auto rounded-2xl bg-[#090f1d]/94 border border-slate-700/80 px-3.5 py-2.5 sm:px-5 sm:py-3.5 shadow-2xl min-w-[210px] sm:min-w-[310px]">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span
-                  className="w-3 h-3 rounded-full ring-2 ring-white/50"
+                  className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full ring-2 ring-white/50"
                   style={{ backgroundColor: myNation?.color ?? '#10b981' }}
                 />
-                <span className="text-base font-black text-white tracking-tight truncate max-w-[165px]">
+                <span className="text-sm sm:text-base font-black text-white tracking-tight truncate max-w-[125px] sm:max-w-[165px]">
                   {myNation?.name ?? 'Deploying...'}
                 </span>
               </div>
-              <span className="text-xs font-mono font-bold text-slate-300 bg-slate-800/90 px-2 py-0.5 rounded-lg border border-slate-700">
-                {landPct}% World
+              <span className="text-[10px] sm:text-xs font-mono font-bold text-slate-300 bg-slate-800/90 px-2 py-0.5 rounded-lg border border-slate-700">
+                {landPct}%
               </span>
             </div>
 
             {/* Live SOL Bounty + Gold */}
-            <div className="mt-2.5 flex items-baseline justify-between gap-4">
-              <div className="text-2xl font-black font-mono text-emerald-400 flex items-center gap-1.5">
-                <Coins className="w-5 h-5" />
-                {mySol.toFixed(4)}{' '}
-                <span className="text-xs text-emerald-300">{isPractice ? 'vSOL' : 'SOL'}</span>
+            <div className="mt-1.5 sm:mt-2.5 flex items-baseline justify-between gap-3">
+              <div className="text-lg sm:text-2xl font-black font-mono text-emerald-400 flex items-center gap-1">
+                <Coins className="w-4 h-4 sm:w-5 sm:h-5" />
+                {mySol.toFixed(3)}{' '}
+                <span className="text-[10px] sm:text-xs text-emerald-300">
+                  {isPractice ? 'vSOL' : 'SOL'}
+                </span>
               </div>
-              <div className="text-base font-mono font-black text-amber-300">
-                {myNation ? myNation.gold.toLocaleString() : '0'}{' '}
-                <span className="text-xs font-bold text-amber-400/80">GOLD</span>
+              <div className="text-sm sm:text-base font-mono font-black text-amber-300">
+                {myNation ? myNation.gold.toLocaleString() : '0'}
+                <span className="text-[10px] sm:text-xs font-bold text-amber-400/80 ml-0.5">g</span>
               </div>
             </div>
 
             {/* Troops & Workers Bar with 42% Peak Growth Marker */}
-            <div className="mt-3">
-              <div className="flex items-center justify-between text-xs font-mono mb-1.5">
+            <div className="mt-2 sm:mt-3">
+              <div className="flex items-center justify-between text-[10px] sm:text-xs font-mono mb-1">
                 <span className="text-cyan-300 font-bold flex items-center gap-1">
-                  <Swords className="w-3.5 h-3.5" />
-                  {myNation ? `${(myNation.troops / 1000).toFixed(1)}k` : '0'} Troops
+                  <Swords className="w-3 h-3" />
+                  {myNation ? `${(myNation.troops / 1000).toFixed(1)}k` : '0'}
                 </span>
                 <span className="text-amber-300 font-bold flex items-center gap-1">
-                  <Hammer className="w-3.5 h-3.5" />
-                  {myNation ? `${(myNation.workers / 1000).toFixed(1)}k` : '0'} Workers
+                  <Hammer className="w-3 h-3" />
+                  {myNation ? `${(myNation.workers / 1000).toFixed(1)}k` : '0'}
                 </span>
                 <span className="text-slate-400">
                   / {myNation ? `${(myNation.maxPop / 1000).toFixed(0)}k` : '0'}
                 </span>
               </div>
-              <div className="relative h-2.5 rounded-full bg-slate-800 overflow-hidden">
+              <div className="relative h-2 rounded-full bg-slate-800 overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-300 transition-all duration-150"
                   style={{ width: `${popPct}%` }}
@@ -215,9 +218,9 @@ export function ConquestGame({
             </div>
 
             {traitorSec > 0 && (
-              <div className="mt-2.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs font-black text-rose-300 flex items-center gap-1.5">
+              <div className="mt-2 px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-[10px] sm:text-xs font-black text-rose-300 flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                TRAITOR DEBUFF (-40% DEF): {traitorSec.toFixed(0)}s
+                TRAITOR (-40% DEF): {traitorSec.toFixed(0)}s
               </div>
             )}
           </div>
@@ -235,14 +238,14 @@ export function ConquestGame({
             {toasts.slice(0, 3).map((t) => (
               <div
                 key={t.id}
-                className={`animate-toast-in px-4 py-2 rounded-xl backdrop-blur-md border text-xs font-bold shadow-xl ${
+                className={`animate-toast-in px-4 py-2 rounded-xl border text-xs font-bold shadow-xl ${
                   t.tone === 'nuke'
-                    ? 'bg-rose-950/92 border-rose-500/60 text-rose-100'
+                    ? 'bg-rose-950/94 border-rose-500/60 text-rose-100'
                     : t.tone === 'kill'
-                    ? 'bg-emerald-950/92 border-emerald-500/50 text-emerald-100'
+                    ? 'bg-emerald-950/94 border-emerald-500/50 text-emerald-100'
                     : t.tone === 'diplomacy'
-                    ? 'bg-amber-950/92 border-amber-500/50 text-amber-100'
-                    : 'bg-[#090f1d]/90 border-slate-700 text-slate-100'
+                    ? 'bg-amber-950/94 border-amber-500/50 text-amber-100'
+                    : 'bg-[#090f1d]/94 border-slate-700 text-slate-100'
                 }`}
               >
                 {t.message}
@@ -250,59 +253,73 @@ export function ConquestGame({
             ))}
           </div>
 
-          {/* Top-Right: Clean, Easy-to-Read SOL Leaderboard */}
-          <div className="w-64 rounded-2xl bg-[#090f1d]/92 backdrop-blur-md border border-slate-700/80 p-4 shadow-2xl">
-            <div className="flex items-center justify-between text-xs font-black uppercase tracking-wider text-amber-400 mb-2.5">
-              <span className="flex items-center gap-1.5">
-                <Trophy className="w-4 h-4" /> Top Empires
-              </span>
-              <span className="text-[10px] text-slate-400 font-mono">
-                {isPractice ? 'vSOL' : 'SOL'}
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              {leaderboard.map((n, idx) => {
-                const isMe = n.index === myNation?.index;
-                return (
-                  <button
-                    key={n.id}
-                    onClick={() =>
-                      canvasHandleRef.current?.centerOnTile(n.centroidX, n.centroidY)
-                    }
-                    title="Click to jump camera to empire"
-                    className={`pointer-events-auto w-full flex items-center justify-between text-xs px-2 py-1 rounded-lg transition ${
-                      isMe
-                        ? 'bg-emerald-500/15 border border-emerald-500/30 text-white font-bold'
-                        : 'hover:bg-slate-800/70 text-slate-200'
-                    }`}
-                  >
-                    <span className="truncate max-w-[140px] flex items-center gap-2">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: n.color }}
-                      />
-                      {idx + 1}. {n.name}
-                    </span>
-                    <span className="font-mono font-bold text-emerald-400">
-                      {(n.lamports / 1_000_000_000).toFixed(2)}
-                    </span>
-                  </button>
-                );
-              })}
+          {/* Top-Right: Collapsible on Mobile, Always Visible on Desktop */}
+          <div className="flex flex-col items-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowMobileBoard((v) => !v)}
+              className="pointer-events-auto sm:hidden px-3 py-2 rounded-xl bg-[#090f1d]/94 border border-slate-700 text-xs font-bold text-amber-400 flex items-center gap-1.5 shadow-lg"
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              {showMobileBoard ? 'Hide' : 'Top'}
+            </button>
+
+            <div
+              className={`${
+                showMobileBoard ? 'block' : 'hidden sm:block'
+              } w-52 sm:w-64 rounded-2xl bg-[#090f1d]/94 border border-slate-700/80 p-3 sm:p-4 shadow-2xl`}
+            >
+              <div className="flex items-center justify-between text-xs font-black uppercase tracking-wider text-amber-400 mb-2">
+                <span className="flex items-center gap-1.5">
+                  <Trophy className="w-4 h-4" /> Top Empires
+                </span>
+                <span className="text-[10px] text-slate-400 font-mono">
+                  {isPractice ? 'vSOL' : 'SOL'}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {leaderboard.map((n, idx) => {
+                  const isMe = n.index === myNation?.index;
+                  return (
+                    <button
+                      key={n.id}
+                      onClick={() =>
+                        canvasHandleRef.current?.centerOnTile(n.centroidX, n.centroidY)
+                      }
+                      title="Click to jump camera to empire"
+                      className={`pointer-events-auto w-full flex items-center justify-between text-xs px-2 py-1 rounded-lg transition ${
+                        isMe
+                          ? 'bg-emerald-500/15 border border-emerald-500/30 text-white font-bold'
+                          : 'hover:bg-slate-800/70 text-slate-200'
+                      }`}
+                    >
+                      <span className="truncate max-w-[130px] flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: n.color }}
+                        />
+                        {idx + 1}. {n.name}
+                      </span>
+                      <span className="font-mono font-bold text-emerald-400">
+                        {(n.lamports / 1_000_000_000).toFixed(2)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
 
         {/* Bottom Row: Clean Sliders + Map Controls + Cash Out & Leave */}
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-2 sm:gap-4">
           {/* Bottom-Left: Attack Ratio & Troops/Workers Sliders */}
-          <div className="pointer-events-auto rounded-2xl bg-[#090f1d]/92 backdrop-blur-md border border-slate-700/80 px-4 py-3 shadow-2xl flex flex-col sm:flex-row items-start sm:items-center gap-4">
-            {/* Attack Ratio */}
-            <div className="flex items-center gap-2.5">
+          <div className="pointer-events-auto rounded-2xl bg-[#090f1d]/94 border border-slate-700/80 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-2xl flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
+            <div className="flex items-center gap-2">
               <Swords className="w-4 h-4 text-rose-400 shrink-0" />
               <div>
-                <div className="flex items-center justify-between text-[11px] font-bold text-slate-300 mb-0.5">
-                  <span>Attack Ratio</span>
+                <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-bold text-slate-300 mb-0.5 gap-2">
+                  <span>Attack</span>
                   <span className="font-mono text-emerald-400">
                     {Math.round(attackRatio * 100)}%
                   </span>
@@ -314,21 +331,20 @@ export function ConquestGame({
                   step={5}
                   value={Math.round(attackRatio * 100)}
                   onChange={(e) => setAttackRatio(Number(e.target.value) / 100)}
-                  className="w-32 accent-emerald-400"
+                  className="w-28 sm:w-32 accent-emerald-400"
                 />
               </div>
             </div>
 
             <div className="hidden sm:block w-px h-8 bg-slate-700/80" />
 
-            {/* Troops vs Workers Ratio (OpenFrontIO Economy Progression) */}
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-cyan-400 shrink-0" />
               <div>
-                <div className="flex items-center justify-between text-[11px] font-bold text-slate-300 mb-0.5 gap-3">
-                  <span>Troops / Workers</span>
+                <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-bold text-slate-300 mb-0.5 gap-2">
+                  <span>Troops / Work</span>
                   <span className="font-mono text-cyan-300">
-                    {Math.round(troopRatio * 100)}% / {Math.round((1 - troopRatio) * 100)}%
+                    {Math.round(troopRatio * 100)}/{Math.round((1 - troopRatio) * 100)}
                   </span>
                 </div>
                 <input
@@ -338,7 +354,7 @@ export function ConquestGame({
                   step={5}
                   value={Math.round(troopRatio * 100)}
                   onChange={(e) => handleTroopRatioChange(Number(e.target.value) / 100)}
-                  className="w-32 accent-cyan-400"
+                  className="w-28 sm:w-32 accent-cyan-400"
                 />
               </div>
             </div>
@@ -347,19 +363,18 @@ export function ConquestGame({
 
             <div className="hidden xl:block text-[11px] text-slate-400 leading-snug">
               <div>
-                <strong className="text-white">Click</strong> any land for Radial Menu
+                <strong className="text-white">Tap / Click</strong> land for Radial Menu
               </div>
               <div>
                 <strong className="text-cyan-300">Shift+Click</strong> quick expand •{' '}
-                <strong className="text-slate-200">Drag / Scroll</strong> pan &amp; zoom
+                <strong className="text-slate-200">Drag / Pinch</strong> pan &amp; zoom
               </div>
             </div>
           </div>
 
           {/* Bottom-Right: Zoom Controls + Cash Out & Leave */}
-          <div className="pointer-events-auto flex items-center gap-3">
-            {/* Quick Camera Buttons */}
-            <div className="flex items-center gap-1 rounded-xl bg-[#090f1d]/92 border border-slate-700/80 p-1 shadow-xl">
+          <div className="pointer-events-auto flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-0.5 sm:gap-1 rounded-xl bg-[#090f1d]/94 border border-slate-700/80 p-1 shadow-xl">
               <button
                 type="button"
                 title="Zoom In"
@@ -386,31 +401,30 @@ export function ConquestGame({
               </button>
             </div>
 
-            {/* Cash Out & Leave Button */}
             <button
               disabled={!canCashOut || cashingOut}
               onClick={handleCashOutClick}
-              className={`px-5 py-3.5 rounded-2xl border-2 font-black text-xs sm:text-sm tracking-wide shadow-2xl flex items-center gap-2.5 transition-all active:scale-95 ${
+              className={`px-3.5 sm:px-5 py-2.5 sm:py-3.5 rounded-2xl border-2 font-black text-xs sm:text-sm tracking-wide shadow-2xl flex items-center gap-2 transition-transform active:scale-95 ${
                 !canCashOut || cashingOut
                   ? 'bg-[#090f1d]/85 border-slate-700 text-slate-500 cursor-not-allowed'
-                  : 'bg-emerald-950/90 border-emerald-400 text-emerald-200 hover:bg-emerald-900 shadow-emerald-500/20'
+                  : 'bg-emerald-950/94 border-emerald-400 text-emerald-200 hover:bg-emerald-900 shadow-emerald-500/20'
               }`}
             >
               <LogOut className="w-4 h-4" />
               <div className="text-left">
                 <div>
                   {cashingOut
-                    ? 'SETTLING ON SOLANA...'
+                    ? 'SETTLING...'
                     : underAttackSec > 0 && !isPractice
-                    ? `COMBAT LOCK (${underAttackSec.toFixed(1)}s)`
+                    ? `LOCK (${underAttackSec.toFixed(1)}s)`
                     : !isPractice && mySol <= 0
-                    ? 'ANNEX TO EARN SOL'
+                    ? 'ANNEX TO EARN'
                     : isPractice
-                    ? 'EXIT SANDBOX'
-                    : `CASH OUT ${mySol.toFixed(3)} SOL`}
+                    ? 'EXIT'
+                    : `CASH OUT ${mySol.toFixed(3)}`}
                 </div>
-                <div className="text-[10px] font-medium text-slate-400">
-                  AI Bot takes over your empire
+                <div className="hidden sm:block text-[10px] font-medium text-slate-400">
+                  AI Bot takes over empire
                 </div>
               </div>
             </button>

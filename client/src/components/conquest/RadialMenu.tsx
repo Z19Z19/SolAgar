@@ -260,9 +260,16 @@ export function RadialMenu({
     ];
   }
 
-  // Clamp wheel center so it never overflows off the screen edges
-  const radius = actions.length >= 5 ? 104 : 88;
-  const pad = radius + 60;
+  // Auto-scale radial wheel slightly tighter on narrow mobile screens so it never clips
+  const isCompactScreen = typeof window !== 'undefined' && window.innerWidth < 520;
+  const radius = isCompactScreen
+    ? actions.length >= 5
+      ? 86
+      : 74
+    : actions.length >= 5
+    ? 104
+    : 88;
+  const pad = radius + 48;
   const cx =
     typeof window !== 'undefined'
       ? Math.max(pad, Math.min(window.innerWidth - pad, target.screenX))
@@ -299,7 +306,7 @@ export function RadialMenu({
       >
         {/* Outer Connecting Ring */}
         <div
-          className="animate-modal-pop absolute rounded-full border-2 border-slate-500/35 bg-slate-950/45 backdrop-blur-sm"
+          className="animate-modal-pop absolute rounded-full border-2 border-slate-500/40 bg-slate-950/60"
           style={{
             width: radius * 2 + 16,
             height: radius * 2 + 16,
